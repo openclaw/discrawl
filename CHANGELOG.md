@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use the shared Crabbox skill for maintainer proof instead of a vendored workflow copy; document installation and preserve repository approval rules.
+
 - Update crawlkit to v0.18.0 and refresh compatible Go dependencies and analyzers while retaining the Go 1.27.0 minimum and Go 1.27.4 toolchain.
 
 - Read PostgreSQL API message rows in cloud listing and search instead of

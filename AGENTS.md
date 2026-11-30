@@ -8,3 +8,7 @@ all task-owned changes, and the necessary unchanged context. Resolve findings
 and review any resulting changes before delivery. Do not use scripted review
 wrappers or automated review-dispatch workflows. Keep ordinary tests, static
 analysis, and secret scanning enabled; they do not replace independent review.
+
+## Shared Maintainer Skills
+
+Before Crabbox work, read [shared skill installation](.agents/skills/AGENTS.md).
