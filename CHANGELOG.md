@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix vulnerable WebSocket masking randomness (GO-2026-6278), update SQLite and the Japanese IPA dictionary, and refresh CodeQL and TruffleHog action pins.
+
 - Update crawlkit to v0.18.0 and refresh compatible Go dependencies and analyzers while retaining the Go 1.27.0 minimum and Go 1.27.4 toolchain.
 
 - Read PostgreSQL API message rows in cloud listing and search instead of
