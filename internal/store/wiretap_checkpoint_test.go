@@ -47,9 +47,10 @@ func TestWiretapCheckpointPublicationIsAtomicAndRetryable(t *testing.T) {
 			staged, err := s.GetSyncState(ctx, wiretapPendingStatsScope)
 			require.NoError(t, err)
 			trigger := `create trigger deny_publish before insert on sync_state when new.scope='wiretap:last_import' begin select raise(abort, 'publish refused'); end`
-			if phase == "last_stats" {
+			switch phase {
+			case "last_stats":
 				trigger = fmt.Sprintf(`create trigger deny_publish before insert on sync_state when new.scope='%s' begin select raise(abort, 'publish refused'); end`, wiretapStatsScope)
-			} else if phase == "remove_pending" {
+			case "remove_pending":
 				trigger = fmt.Sprintf(`create trigger deny_publish before delete on sync_state when old.scope='%s' begin select raise(abort, 'publish refused'); end`, wiretapPendingStatsScope)
 			}
 			_, err = s.DB().ExecContext(ctx, trigger)
