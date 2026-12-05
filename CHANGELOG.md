@@ -1,33 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 - 2026-12-05
 
-- Stop unchanged Discord Desktop cache scans from appending duplicate receipts; preserve pending-message retries and recover accurate coverage after interrupted imports. Thanks @TheAngryPit.
-
-- Fix vulnerable WebSocket masking randomness (GO-2026-6278), update SQLite and the Japanese IPA dictionary, and refresh CodeQL and TruffleHog action pins.
-
-- Update crawlkit to v0.18.0 and refresh compatible Go dependencies and analyzers while retaining the Go 1.27.0 minimum and Go 1.27.4 toolchain.
-
-- Read PostgreSQL API message rows in cloud listing and search instead of
-  incorrectly displaying an empty archive for columnar responses.
-
-- Add inactive five-minute PostgreSQL acquisition service templates with separate
-  publisher/bot credentials, API-owned progress and no SQLite fallback.
-
-- Reject local-only commands in cloud mode before opening SQLite or updating
-  Git shares. Cloud `doctor` now checks the remote archive.
-
-- Add `delivery prepare-retained` for immutable, file-hash-bound snapshots of
-  explicitly selected guilds from older archives without a native journal.
-  Preserve full current rows without exporting unrelated DMs or inventing freshness.
+**Highlights:** Add resumable PostgreSQL acquisition and scoped retained snapshots, fix repeated Desktop cache receipts, and address vulnerable WebSocket masking randomness.
 
 - Add `acquire` for bounded Discord message-creation windows with PostgreSQL API
   checkpoints, restart recovery and retained message enrichment. It opens no
   local archive or outbox; old-message edits still require a refresh owner.
 
+- Add `delivery prepare-retained` for immutable, file-hash-bound snapshots of
+  explicitly selected guilds from older archives without a native journal.
+  Preserve full current rows without exporting unrelated DMs or inventing freshness.
+
+- Stop unchanged Discord Desktop cache scans from appending duplicate receipts; preserve pending-message retries and recover accurate coverage after interrupted imports. Thanks @TheAngryPit.
+
+- Fix vulnerable WebSocket masking randomness (GO-2026-6278), update SQLite and the Japanese IPA dictionary, and refresh CodeQL and TruffleHog action pins.
+
+- Read PostgreSQL API message rows in cloud listing and search instead of
+  incorrectly displaying an empty archive for columnar responses.
+
+- Reject local-only commands in cloud mode before opening SQLite or updating
+  Git shares. Cloud `doctor` now checks the remote archive.
+
+- Add inactive five-minute PostgreSQL acquisition service templates with separate
+  publisher/bot credentials, API-owned progress and no SQLite fallback.
+
 - Add an inactive selected-history service and two-hour timer using the report
   owner's fixed channel manifest, UTC-yesterday window and native completion
   receipts without changing GitHub Actions acquisition or delivery.
+
+- Update crawlkit to v0.18.0 and refresh compatible Go dependencies and analyzers while retaining the Go 1.27.0 minimum and Go 1.27.4 toolchain.
 
 ## 0.21.0 - 2026-11-15
 
