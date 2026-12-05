@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.22.0 - 2026-12-05
 
 **Highlights:** Add resumable PostgreSQL acquisition and scoped retained snapshots, fix repeated Desktop cache receipts, and address vulnerable WebSocket masking randomness.
