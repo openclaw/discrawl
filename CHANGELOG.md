@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Discover joined private archived threads without Manage Threads, page them by thread ID, and recheck permissions before selecting the archive endpoint. Thanks @saariuslystoned.
+- Show archived forum and media post tags in channel list/show JSON, resolving current names and retaining unknown IDs. Thanks @saariuslystoned.
 
 ## 0.22.0 - 2026-12-05
 
