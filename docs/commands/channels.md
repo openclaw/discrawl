@@ -29,3 +29,9 @@ discrawl channels resolve help --guild 123456789012345678 --json
 
 - [`members`](members.html)
 - [Data layout](../guides/data-storage.html)
+
+JSON output from `channels list` and `channels show <id>` includes an optional
+`tags` array for forum and media posts. Names resolve from the parent channel's
+currently archived tag definitions, in applied order. Unknown or removed tags
+retain their IDs. Run sync to refresh names after a rename. Tags do not change
+message text or provide a `search --tag` filter.
