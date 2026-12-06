@@ -33,7 +33,9 @@ func TestJoinedPrivateArchivesUseSnowflakePagesAndRecheckPermissions(t *testing.
 	mux.HandleFunc("/api/v10/channels/c1/users/@me/threads/archived/private", func(w http.ResponseWriter, r *http.Request) {
 		before := r.URL.Query().Get("before")
 		cursors = append(cursors, before)
-		require.Equal(t, "100", r.URL.Query().Get("limit"))
+		if limit := r.URL.Query().Get("limit"); limit != "100" {
+			t.Errorf("limit = %q, want 100", limit)
+		}
 		id, more := "200", true
 		if before == "200" {
 			id, more = "100", false
