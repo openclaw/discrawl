@@ -4,6 +4,7 @@
 
 - Discover joined private archived threads without Manage Threads, page them by thread ID, and recheck permissions before selecting the archive endpoint. Thanks @saariuslystoned.
 - Show archived forum and media post tags in channel list/show JSON, resolving current names and retaining unknown IDs. Thanks @saariuslystoned.
+- Update SQLite to 1.64.0, crawlkit to 0.19.0, the optional Chinese tokenizer to gse 1.3.3, and setup-node to 7.2.0.
 
 ## 0.22.0 - 2026-12-05
 
