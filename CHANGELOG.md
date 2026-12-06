@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Discover joined private archived threads without Manage Threads, page them by thread ID, and recheck permissions before selecting the archive endpoint. Thanks @saariuslystoned.
+
 ## 0.22.0 - 2026-12-05
 
 **Highlights:** Add resumable PostgreSQL acquisition and scoped retained snapshots, fix repeated Desktop cache receipts, and address vulnerable WebSocket masking randomness.
