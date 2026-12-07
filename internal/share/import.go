@@ -112,6 +112,9 @@ func importSnapshot(ctx context.Context, s *store.Store, opts Options, manifest 
 			return nil
 		},
 		AfterImport: func(ctx context.Context, tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, "delete from sync_state where scope glob 'worker:embedding-reconcile:*'"); err != nil {
+				return err
+			}
 			if err := repairImportedGuildIDs(ctx, tx); err != nil {
 				return err
 			}

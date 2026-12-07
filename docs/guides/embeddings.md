@@ -41,6 +41,14 @@ discrawl embed --rebuild --limit 1000
 
 For OpenAI `text-embedding-3-small`, `dimensions` can project vectors to a smaller size. Leave it unset for the provider default, or use a positive value such as `512` to reduce local vector storage. Run `embed --rebuild` after changing it.
 
+## Continuous model migration
+
+On Studio the selected corpus and query route is ClawRouter’s native OpenAI embeddings endpoint, `text-embedding-3-large` at 3,072 dimensions. Keep the search, worker and mirror model identities coordinated when moving between models. A partial corpus supports keyword search while historical inputs are filled.
+
+With a live tail and `reconcile_archive = true` in `[search.embeddings]`, the worker visits the archive in bounded message-key pages. Missing or mismatched vectors enter the catch-up queue. Live changes use the fresh queue. The scan cursor is durable per provider, model, dimensions, input version and input limit. Restarting continues the same scan. Identical attested vectors and repeated inputs in a batch can be reused. `worker_concurrency` selects how many bounded requests can run concurrently. Its default is two.
+
+Native current vectors and their verifiable input bindings are available through [change feed contract 3](change-feed.md). A message content edit or erasure withdraws the previous current result in the same writer transaction. A change of channel permissions must also be enforced by each downstream reader.
+
 ## Credentials
 
 By default, credentials come from `api_key_env`; no OS keyring is queried.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -417,4 +418,139 @@ func TestEmbeddingWorkerHonorsBatchAndProviderTimeout(t *testing.T) {
 		require.Greater(t, r.budget, 5*time.Minute)
 	}
 	require.GreaterOrEqual(t, count, 4)
+}
+
+func TestEmbeddingReconciliationResumesAndBindsOriginalInput(t *testing.T) {
+	ctx := t.Context()
+	s := liveStore(t)
+	for _, id := range []string{"001", "002"} {
+		liveMessage(t, s, id, "雪🐾 suffix "+id)
+	}
+	_, err := s.db.ExecContext(ctx, "update embedding_jobs set state='done',model='old'")
+	require.NoError(t, err)
+	calls := 0
+	p := liveTestProvider(func(ctx context.Context, input []string) (embed.EmbeddingBatch, error) {
+		calls++
+		require.Equal(t, []string{"雪🐾"}, input)
+		return liveVectors(ctx, input)
+	})
+	opts := liveOpts()
+	opts.ReconcileArchive = true
+	opts.Dimensions = 2
+	opts.MaxInputChars = 2
+	w, err := s.NewEmbeddingWorker(ctx, p, opts)
+	require.NoError(t, err)
+	q := w.queue
+	for _, id := range []string{"001", "002"} {
+		j := claimLive(t, q, worker.CatchUp)
+		require.Equal(t, id, j.Key)
+		results, err := q.process(ctx, []worker.Job[string]{j})
+		require.NoError(t, err)
+		ok, err := q.Complete(ctx, j, results[0], time.Now())
+		require.NoError(t, err)
+		require.True(t, ok)
+		var ih, sh string
+		var cap, sz int
+		require.NoError(t, s.db.QueryRowContext(ctx, "select input_sha256,source_sha256,input_chars,length(embedding_blob) from message_embeddings where message_id=?", id).Scan(&ih, &sh, &cap, &sz))
+		require.Equal(t, textSHA256("雪🐾"), ih)
+		require.Equal(t, textSHA256("雪🐾 suffix "+id), sh)
+		require.Equal(t, 2, cap)
+		require.Equal(t, 8, sz)
+	}
+	require.Equal(t, 1, calls)
+	require.NoError(t, q.reader.Close())
+	w, err = s.NewEmbeddingWorker(ctx, p, opts)
+	require.NoError(t, err)
+	defer w.queue.reader.Close()
+	now := time.Now()
+	jobs, err := w.queue.Claim(ctx, worker.ClaimRequest{Kind: "embeddings", Class: worker.CatchUp, Limit: 4, Now: now, LeaseUntil: now.Add(time.Minute)})
+	require.NoError(t, err)
+	require.Empty(t, jobs)
+	changes := changeFeedEntries(t, s, "message_embeddings")
+	require.Equal(t, [][2]string{{"i", `["001","openai","fixture","message_normalized_v1"]`}, {"i", `["002","openai","fixture","message_normalized_v1"]`}}, changes)
+	liveMessage(t, s, "001", "雪🐾 different")
+	j := claimLive(t, w.queue, worker.Fresh)
+	results, err := w.queue.process(ctx, []worker.Job[string]{j})
+	require.NoError(t, err)
+	ok, err := w.queue.Complete(ctx, j, results[0], time.Now())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 1, calls)
+	var sourceHash string
+	require.NoError(t, s.db.QueryRowContext(ctx, "select source_sha256 from message_embeddings where message_id='001'").Scan(&sourceHash))
+	require.Equal(t, textSHA256("雪🐾 different"), sourceHash)
+	liveMessage(t, s, "001", "changed")
+	changes = changeFeedEntries(t, s, "message_embeddings")
+	require.Equal(t, [2]string{"d", `["001","openai","fixture","message_normalized_v1"]`}, changes[len(changes)-1])
+}
+
+func TestEmbeddingResponseIdentityGuard(t *testing.T) {
+	opts := EmbeddingDrainOptions{Model: "intended", Dimensions: 3}
+	for _, v := range [][]float32{{0, 0, 0}, {0, float32(math.Inf(1)), 1}, {1, float32(math.NaN()), 2}} {
+		_, err := validateConfiguredEmbeddingBatch(embed.EmbeddingBatch{Model: "intended", Vectors: [][]float32{v}}, 1, opts)
+		require.Error(t, err)
+	}
+	_, err := validateConfiguredEmbeddingBatch(embed.EmbeddingBatch{Model: "different", Vectors: [][]float32{{1, 2, 3}}}, 1, opts)
+	require.Error(t, err)
+	_, err = validateConfiguredEmbeddingBatch(embed.EmbeddingBatch{Model: "intended", Vectors: [][]float32{{1, 2}}}, 1, opts)
+	require.Error(t, err)
+}
+
+func TestAttestedSearchAndJournalRepairOfLegacyWriter(t *testing.T) {
+	s := liveStore(t)
+	ctx := t.Context()
+	liveMessage(t, s, "100", "source")
+	_, err := s.db.ExecContext(ctx, "update messages set raw_json='{}' where id='100'")
+	require.NoError(t, err)
+	opts := liveOpts()
+	opts.ReconcileArchive = true
+	opts.Dimensions = 2
+	w, err := s.NewEmbeddingWorker(ctx, liveTestProvider(liveVectors), opts)
+	require.NoError(t, err)
+	defer w.queue.reader.Close()
+	q := w.queue
+	complete := func(j worker.Job[string]) {
+		result, err := q.process(ctx, []worker.Job[string]{j})
+		require.NoError(t, err)
+		ok, err := q.Complete(ctx, j, result[0], time.Now())
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	complete(claimLive(t, q, worker.Fresh))
+	now := time.Now()
+	req := worker.ClaimRequest{Kind: "embeddings", Class: worker.CatchUp, Limit: 2, Now: now, LeaseUntil: now.Add(time.Minute)}
+	jobs, err := q.Claim(ctx, req)
+	require.NoError(t, err)
+	require.Empty(t, jobs)
+	replacement, err := EncodeEmbeddingVector([]float32{0, 1})
+	require.NoError(t, err)
+	_, err = s.db.ExecContext(ctx, "update message_embeddings set embedding_blob=? where message_id='100'", replacement)
+	require.NoError(t, err)
+	search := SemanticSearchOptions{QueryVector: []float32{1, 0}, Provider: opts.Provider, Model: opts.Model, InputVersion: EmbeddingInputVersion, Dimensions: 2, RequireAttestation: true}
+	hits, err := s.SearchMessagesSemantic(ctx, search)
+	require.NoError(t, err)
+	require.Empty(t, hits)
+	j := claimLive(t, q, worker.CatchUp)
+	require.Equal(t, "100", j.Key)
+	complete(j)
+	hits, err = s.SearchMessagesSemantic(ctx, search)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	// A restored v3 trigger advances its table generation even if the unlogged
+	// legacy write leaves the global sequence at its previous high-water mark.
+	require.NoError(t, s.ensureChangeFeed(ctx))
+	req.Now = time.Now()
+	req.LeaseUntil = req.Now.Add(time.Minute)
+	jobs, err = q.Claim(ctx, req)
+	require.NoError(t, err)
+	require.Empty(t, jobs)
+	_, err = s.db.ExecContext(ctx, "drop trigger change_feed_message_embeddings_au")
+	require.NoError(t, err)
+	_, err = s.db.ExecContext(ctx, "update message_embeddings set embedding_blob=? where message_id='100'", replacement)
+	require.NoError(t, err)
+	require.NoError(t, s.ensureChangeFeed(ctx))
+	j = claimLive(t, q, worker.CatchUp)
+	require.Equal(t, "100", j.Key)
+	complete(j)
+
 }

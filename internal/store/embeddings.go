@@ -21,14 +21,17 @@ const (
 )
 
 type EmbeddingDrainOptions struct {
-	RequestTimeout time.Duration
-	Provider       string
-	Model          string
-	InputVersion   string
-	Limit          int
-	BatchSize      int
-	MaxInputChars  int
-	Now            func() time.Time
+	ReconcileArchive bool
+	Concurrency      int
+	Dimensions       int
+	RequestTimeout   time.Duration
+	Provider         string
+	Model            string
+	InputVersion     string
+	Limit            int
+	BatchSize        int
+	MaxInputChars    int
+	Now              func() time.Time
 }
 
 type EmbeddingDrainStats struct {
@@ -241,7 +244,7 @@ func (s *Store) processEmbeddingBatch(ctx context.Context, provider embed.Provid
 		stats.Failed += len(jobs)
 		return embed.IsRateLimitError(err), nil
 	}
-	dimensions, err := validateEmbeddingBatch(batch, len(jobs))
+	dimensions, err := validateConfiguredEmbeddingBatch(batch, len(jobs), opts)
 	if err != nil {
 		if markErr := s.markEmbeddingJobsFailed(ctx, opts, jobs, err); markErr != nil {
 			return false, markErr
@@ -358,15 +361,7 @@ func (s *Store) storeEmbeddingBatch(ctx context.Context, opts EmbeddingDrainOpti
 		if err != nil {
 			return err
 		}
-		if err := qtx.UpsertMessageEmbedding(ctx, storedb.UpsertMessageEmbeddingParams{
-			MessageID:     job.MessageID,
-			Provider:      opts.Provider,
-			Model:         opts.Model,
-			InputVersion:  opts.InputVersion,
-			Dimensions:    int64(dimensions),
-			EmbeddingBlob: blob,
-			EmbeddedAt:    embeddedAt,
-		}); err != nil {
+		if err := writeNativeEmbedding(ctx, tx, opts, job.MessageID, job.NormalizedContent, dimensions, blob, embeddedAt); err != nil {
 			return err
 		}
 		if err := qtx.MarkEmbeddingJobDone(ctx, storedb.MarkEmbeddingJobDoneParams{

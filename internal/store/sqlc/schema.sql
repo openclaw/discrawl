@@ -151,6 +151,10 @@ create table message_embeddings (
 	dimensions integer not null,
 	embedding_blob blob not null,
 	embedded_at text not null,
+	input_sha256 text not null default '',
+	source_sha256 text not null default '',
+	input_chars integer not null default 0,
+	vector_sha256 text not null default '',
 	primary key (message_id, provider, model, input_version)
 );
 

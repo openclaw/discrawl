@@ -24,7 +24,7 @@ func TestExportEmbeddingPolicyTransitions(t *testing.T) {
 	for _, model := range []string{"model-a", "model-b"} {
 		for _, id := range []string{"m1", "m2", "dm1"} {
 			_, err := src.DB().ExecContext(ctx, `
-				insert into message_embeddings values (?, 'openai', ?, ?, 2, ?, '2026-09-01T00:00:00Z')
+				insert into message_embeddings(message_id,provider,model,input_version,dimensions,embedding_blob,embedded_at) values (?, 'openai', ?, ?, 2, ?, '2026-09-01T00:00:00Z')
 			`, id, model, store.EmbeddingInputVersion, blob)
 			require.NoError(t, err)
 		}

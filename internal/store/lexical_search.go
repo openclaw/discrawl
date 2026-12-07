@@ -149,7 +149,7 @@ func (s *Store) searchMessagesFTSTable(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	details, err := s.searchResultDetails(queryCtx, ids)
+	details, err := searchResultDetails(queryCtx, s.db, ids)
 	if err != nil {
 		return nil, err
 	}

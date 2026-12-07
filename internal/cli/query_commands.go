@@ -197,23 +197,30 @@ func (r *runtime) semanticSearchOptions(opts store.SearchOptions) (store.Semanti
 	if len(batch.Vectors) != 1 {
 		return store.SemanticSearchOptions{}, fmt.Errorf("embedding query returned %d vectors for 1 input", len(batch.Vectors))
 	}
+	if batch.Model != "" && batch.Model != r.cfg.Search.Embeddings.Model {
+		return store.SemanticSearchOptions{}, errors.New("semantic query embedding model mismatch")
+	}
 	queryVector := batch.Vectors[0]
+	if expected := r.cfg.Search.Embeddings.Dimensions; expected > 0 && (len(queryVector) != expected || batch.Dimensions != 0 && batch.Dimensions != expected) {
+		return store.SemanticSearchOptions{}, errors.New("semantic query embedding dimensions mismatch")
+	}
 	dimensions := batch.Dimensions
 	if dimensions == 0 {
 		dimensions = len(queryVector)
 	}
 	return store.SemanticSearchOptions{
-		QueryVector:   queryVector,
-		Provider:      r.cfg.Search.Embeddings.Provider,
-		Model:         r.cfg.Search.Embeddings.Model,
-		InputVersion:  store.EmbeddingInputVersion,
-		Dimensions:    dimensions,
-		VectorBackend: r.cfg.Search.Embeddings.VectorBackend,
-		GuildIDs:      opts.GuildIDs,
-		Channel:       opts.Channel,
-		Author:        opts.Author,
-		Limit:         opts.Limit,
-		IncludeEmpty:  opts.IncludeEmpty,
+		QueryVector:        queryVector,
+		RequireAttestation: r.cfg.Search.Embeddings.ReconcileArchive,
+		Provider:           r.cfg.Search.Embeddings.Provider,
+		Model:              r.cfg.Search.Embeddings.Model,
+		InputVersion:       store.EmbeddingInputVersion,
+		Dimensions:         dimensions,
+		VectorBackend:      r.cfg.Search.Embeddings.VectorBackend,
+		GuildIDs:           opts.GuildIDs,
+		Channel:            opts.Channel,
+		Author:             opts.Author,
+		Limit:              opts.Limit,
+		IncludeEmpty:       opts.IncludeEmpty,
 	}, nil
 }
 

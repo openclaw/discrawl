@@ -114,7 +114,7 @@ func (s *Store) NewEmbeddingWorker(ctx context.Context, provider embed.Provider,
 	if requestTimeout <= 0 {
 		requestTimeout = embed.DefaultRequestTimeout
 	}
-	r, err := worker.New[string, embeddingWorkResult](q, q.process, worker.Options{Kind: "embeddings", BatchSize: min(opts.BatchSize, 64), Concurrency: 2, TaskTimeout: requestTimeout + 30*time.Second})
+	r, err := worker.New[string, embeddingWorkResult](q, q.process, worker.Options{Kind: "embeddings", BatchSize: min(opts.BatchSize, 64), Concurrency: opts.Concurrency, TaskTimeout: requestTimeout + 30*time.Second})
 	if err != nil {
 		_ = reader.Close()
 		return nil, err
@@ -196,6 +196,11 @@ func (q *embeddingWorkQueue) Claim(ctx context.Context, req worker.ClaimRequest)
 	}
 	defer rollback(tx)
 	now := req.Now.UTC().Format(timeLayout)
+	if priority == 0 {
+		if err = q.seedEmbeddingPage(ctx, tx, req.Limit, now); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `select message_id,revision,attempts,provider,model,input_version from embedding_jobs where state='pending' and priority=? and available_at<=? and lease_until<=? and exists(select 1 from messages m where m.id=embedding_jobs.message_id and m.deleted_at is null and m.guild_id!='@me') order by available_at,updated_at,message_id limit ?`, priority, now, now, req.Limit)
 	if err != nil {
 		return nil, err
@@ -235,7 +240,8 @@ func (q *embeddingWorkQueue) Claim(ctx context.Context, req worker.ClaimRequest)
 func (q *embeddingWorkQueue) process(ctx context.Context, jobs []worker.Job[string]) ([]embeddingWorkResult, error) {
 	results := make([]embeddingWorkResult, len(jobs))
 	var inputs []string
-	var indexes []int
+	var indexes [][]int
+	byDigest := map[string]int{}
 	for i, j := range jobs {
 		var text string
 		err := q.reader.DB().QueryRowContext(ctx, `select m.normalized_content from messages m join embedding_jobs j on j.message_id=m.id where m.id=? and m.deleted_at is null and m.guild_id!='@me' and j.revision=? and j.lease_token=?`, j.Key, j.Revision, j.Token).Scan(&text)
@@ -252,8 +258,31 @@ func (q *embeddingWorkQueue) process(ctx context.Context, jobs []worker.Job[stri
 			results[i].empty = true
 			continue
 		}
-		inputs = append(inputs, capRunes(text, q.opts.MaxInputChars))
-		indexes = append(indexes, i)
+		digest := textSHA256(results[i].input)
+		if k, ok := byDigest[digest]; ok {
+			indexes[k] = append(indexes[k], i)
+			continue
+		}
+		if q.opts.Dimensions > 0 {
+			var blob []byte
+			var vectorHash string
+			err = q.reader.DB().QueryRowContext(ctx, `select embedding_blob,vector_sha256 from message_embeddings
+             where provider=? and model=? and input_version=? and dimensions=? and input_sha256<>'' and input_sha256=? limit 1`,
+				q.opts.Provider, q.opts.Model, q.opts.InputVersion, q.opts.Dimensions, digest).Scan(&blob, &vectorHash)
+			if err == nil && len(blob) == q.opts.Dimensions*4 && blobSHA256(blob) == vectorHash {
+				v, decodeErr := DecodeEmbeddingVector(blob)
+				if decodeErr == nil && finiteSearchVector(v) {
+					results[i].blob = blob
+					results[i].dimensions = q.opts.Dimensions
+					continue
+				}
+			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, &worker.Failure{Code: "embedding_read_failed", Pause: true}
+			}
+		}
+		byDigest[digest] = len(inputs)
+		inputs = append(inputs, results[i].input)
+		indexes = append(indexes, []int{i})
 	}
 	if len(inputs) == 0 {
 		return results, nil
@@ -262,17 +291,19 @@ func (q *embeddingWorkQueue) process(ctx context.Context, jobs []worker.Job[stri
 	if err != nil {
 		return nil, embeddingWorkerFailure(err)
 	}
-	dimensions, err := validateEmbeddingBatch(batch, len(inputs))
+	dimensions, err := validateConfiguredEmbeddingBatch(batch, len(inputs), q.opts)
 	if err != nil {
 		return nil, &worker.Failure{Code: "invalid_embedding_response", Permanent: true}
 	}
-	for k, i := range indexes {
+	for k, owners := range indexes {
 		blob, err := EncodeEmbeddingVector(batch.Vectors[k])
 		if err != nil {
 			return nil, &worker.Failure{Code: "invalid_embedding_vector", Permanent: true}
 		}
-		results[i].blob = blob
-		results[i].dimensions = dimensions
+		for _, i := range owners {
+			results[i].blob = blob
+			results[i].dimensions = dimensions
+		}
 	}
 	return results, nil
 }
@@ -338,7 +369,7 @@ func (q *embeddingWorkQueue) Complete(ctx context.Context, j worker.Job[string],
 	if r.empty {
 		_, err = tx.ExecContext(ctx, `delete from message_embeddings where message_id=?`, j.Key)
 	} else {
-		_, err = tx.ExecContext(ctx, `insert into message_embeddings(message_id,provider,model,input_version,dimensions,embedding_blob,embedded_at)values(?,?,?,?,?,?,?) on conflict(message_id,provider,model,input_version)do update set dimensions=excluded.dimensions,embedding_blob=excluded.embedding_blob,embedded_at=excluded.embedded_at`, j.Key, q.opts.Provider, q.opts.Model, q.opts.InputVersion, r.dimensions, r.blob, now.UTC().Format(timeLayout))
+		err = writeNativeEmbedding(ctx, tx, q.opts, j.Key, current, r.dimensions, r.blob, now.UTC().Format(timeLayout))
 	}
 	if err != nil {
 		return false, err

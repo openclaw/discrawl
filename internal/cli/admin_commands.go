@@ -562,6 +562,7 @@ func (r *runtime) runEmbed(args []string) error {
 		Provider:      r.cfg.Search.Embeddings.Provider,
 		Model:         r.cfg.Search.Embeddings.Model,
 		InputVersion:  store.EmbeddingInputVersion,
+		Dimensions:    r.cfg.Search.Embeddings.Dimensions,
 		Limit:         *limit,
 		BatchSize:     *batchSize,
 		MaxInputChars: r.cfg.Search.Embeddings.MaxInputChars,

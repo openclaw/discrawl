@@ -1,7 +1,7 @@
 # Source change feed
 
 Discrawl records a durable change feed so that a reader can copy only changed
-rows instead of rereading whole tables. The archive serves two contracts side
+rows instead of rereading whole tables. The archive serves three contracts side
 by side. Contract 1 is unchanged; contract 2 adds the content tables and the
 metric series, with the same entry semantics:
 
@@ -21,8 +21,12 @@ metric series, with the same entry semantics:
 | `entity_check_history` | `check_id` | 2 |
 | `mention_event_history` | `event_id` | 2 |
 | `mention_event_id_map` | `source_event_id, identity_key` | 2 |
+| `message_embeddings` | `message_id, provider, model, input_version` | 3 |
 
-A contract-2 reader reads every table of both contracts.
+Contract 3 includes the contract-2 tables and current message vectors. Existing contracts keep their table lists and generation IDs. Read the live parent message, guild, and channel in the same SQLite transaction. Apply the caller’s current channel and role permissions before indexing or returning a result. DMs, deleted parents and unattested vectors are ineligible. Changes to channel permissions can withdraw an entire channel without separate vector updates.
+
+A locally generated vector supplies `source_sha256` of the UTF-8 full normalized message, `input_sha256` of the UTF-8 prefix actually sent, and `input_chars`, the configured maximum Unicode code points in that prefix. The `embedding_blob` is little-endian float32. Verify its SHA-256 against `vector_sha256`; an older writer can update the bytes without supplying fresh attestations. The model, dimensions, input version, both hashes and exact parent identity bind a vector to a record. Previously generated or externally imported rows can have empty hashes and zero input limit. A reader requiring attestation must withhold them until the native worker supplies a bound result.
+
 
 The feed is local archive state. It is not exported to Git snapshots and does
 not change the columns of any tracked table or any existing reader contract.
@@ -43,7 +47,7 @@ not change the columns of any tracked table or any existing reader contract.
 `generation_id` (random 128-bit hex), `generation_seq` (feed head when the
 generation started), `reason`, `schema_sha256` (hash of the table's
 `sqlite_master.sql`), `contract_version` (the contract that introduced the
-table: 1 or 2) and `updated_at`.
+table: 1, 2 or 3) and `updated_at`.
 
 `change_feed_contracts` lists the contracts the archive serves:
 `contract_version` and `tables_json` (the JSON array of that contract's tables,

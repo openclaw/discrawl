@@ -149,7 +149,7 @@ func seedValidationVector(t *testing.T, s *store.Store, id string) {
 	blob, err := store.EncodeEmbeddingVector([]float32{1, 2})
 	require.NoError(t, err)
 	_, err = s.DB().ExecContext(t.Context(), `
-		insert into message_embeddings values (?, 'openai', 'model', ?, 2, ?, '2026-08-01T00:00:00Z')
+		insert into message_embeddings(message_id,provider,model,input_version,dimensions,embedding_blob,embedded_at) values (?, 'openai', 'model', ?, 2, ?, '2026-08-01T00:00:00Z')
 	`, id, store.EmbeddingInputVersion, blob)
 	require.NoError(t, err)
 }

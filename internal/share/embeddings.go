@@ -158,8 +158,10 @@ func importEmbeddings(ctx context.Context, tx *sql.Tx, opts Options, manifests [
 		on conflict(message_id, provider, model, input_version) do update set
 			dimensions = excluded.dimensions,
 			embedding_blob = excluded.embedding_blob,
-			embedded_at = excluded.embedded_at
-	`)
+			embedded_at = excluded.embedded_at, input_sha256='', source_sha256='', input_chars=0, vector_sha256=''
+        where message_embeddings.dimensions is not excluded.dimensions or message_embeddings.embedding_blob is not excluded.embedding_blob
+           or message_embeddings.embedded_at is not excluded.embedded_at
+    `)
 	if err != nil {
 		return fmt.Errorf("prepare import message_embeddings: %w", err)
 	}

@@ -35,17 +35,18 @@ const (
 var ErrNoCompatibleEmbeddings = errors.New("no compatible message embeddings for provider/model/input version; run discrawl embed --rebuild")
 
 type SemanticSearchOptions struct {
-	QueryVector   []float32
-	Provider      string
-	Model         string
-	InputVersion  string
-	Dimensions    int
-	VectorBackend string
-	GuildIDs      []string
-	Channel       string
-	Author        string
-	Limit         int
-	IncludeEmpty  bool
+	RequireAttestation bool
+	QueryVector        []float32
+	Provider           string
+	Model              string
+	InputVersion       string
+	Dimensions         int
+	VectorBackend      string
+	GuildIDs           []string
+	Channel            string
+	Author             string
+	Limit              int
+	IncludeEmpty       bool
 }
 
 func (s *Store) GetSyncState(ctx context.Context, scope string) (string, error) {
@@ -400,7 +401,7 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 		return nil, fmt.Errorf("semantic query embedding dimensions mismatch: got %d want %d", len(opts.QueryVector), opts.Dimensions)
 	}
 	queryNorm := vector.Norm(opts.QueryVector)
-	if queryNorm == 0 {
+	if !finiteSearchVector(opts.QueryVector) {
 		return nil, errors.New("semantic query embedding returned a zero vector")
 	}
 
@@ -435,14 +436,28 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 	if !opts.IncludeEmpty {
 		clauses = append(clauses, "trim(coalesce(m.normalized_content, '')) <> ''")
 	}
+	proofCols := ""
+	if opts.RequireAttestation {
+		clauses = append(clauses, "e.input_chars>0 and length(e.input_sha256)=64 and length(e.source_sha256)=64 and length(e.vector_sha256)=64")
+		proofCols = ",m.normalized_content,e.input_sha256,e.source_sha256,e.vector_sha256,e.input_chars"
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, semanticQueryTimeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(queryCtx, `
+	var reader storedb.DBTX = s.db
+	if opts.RequireAttestation {
+		tx, err := s.db.BeginTx(queryCtx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		defer rollback(tx)
+		reader = tx
+	}
+	rows, err := reader.QueryContext(queryCtx, `
 		select
 			e.message_id,
 			m.created_at,
 			e.dimensions,
-			e.embedding_blob
+			e.embedding_blob `+proofCols+`
 		from message_embeddings e
 		join messages m on m.id = e.message_id
 		left join channels c on c.id = m.channel_id
@@ -484,7 +499,16 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 			dimensions int
 			blob       []byte
 		)
-		if err := rows.Scan(&messageID, &created, &dimensions, &blob); err != nil {
+		if opts.RequireAttestation {
+			var source, ih, sh, vh string
+			var cap int
+			if err := rows.Scan(&messageID, &created, &dimensions, &blob, &source, &ih, &sh, &vh, &cap); err != nil {
+				return nil, err
+			}
+			if sh != textSHA256(source) || ih != textSHA256(capRunes(source, cap)) || vh != blobSHA256(blob) {
+				continue
+			}
+		} else if err := rows.Scan(&messageID, &created, &dimensions, &blob); err != nil {
 			return nil, err
 		}
 		if dimensions != opts.Dimensions {
@@ -532,7 +556,7 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 		}
 	}
 	if len(ranked) == 0 {
-		compatible, err := s.hasCompatibleMessageEmbeddings(ctx, opts)
+		compatible, err := hasCompatibleMessageEmbeddings(ctx, reader, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -545,7 +569,7 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 	for _, item := range ranked {
 		ids = append(ids, item.candidate.messageID)
 	}
-	details, err := s.searchResultDetails(queryCtx, ids)
+	details, err := searchResultDetails(queryCtx, reader, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -561,7 +585,7 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 	return out, nil
 }
 
-func (s *Store) searchResultDetails(ctx context.Context, messageIDs []string) (map[string]SearchResult, error) {
+func searchResultDetails(ctx context.Context, reader storedb.DBTX, messageIDs []string) (map[string]SearchResult, error) {
 	if len(messageIDs) == 0 {
 		return nil, nil
 	}
@@ -575,7 +599,7 @@ func (s *Store) searchResultDetails(ctx context.Context, messageIDs []string) (m
 		json_extract(m.raw_json, '$.author.username'),
 		''
 	)`
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := reader.QueryContext(ctx, `
 		select
 			m.id,
 			m.guild_id,
@@ -741,11 +765,11 @@ func fuseSearchResults(ftsResults, semanticResults []SearchResult, limit int) []
 	return out
 }
 
-func (s *Store) hasCompatibleMessageEmbeddings(ctx context.Context, opts SemanticSearchOptions) (bool, error) {
+func hasCompatibleMessageEmbeddings(ctx context.Context, reader storedb.DBTX, opts SemanticSearchOptions) (bool, error) {
 	queryCtx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 	var exists int
-	err := s.db.QueryRowContext(queryCtx, `
+	err := reader.QueryRowContext(queryCtx, `
 		select exists(
 			select 1
 			from message_embeddings
