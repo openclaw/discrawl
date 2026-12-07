@@ -19,6 +19,11 @@ func (e channelExclusions) configured() bool {
 	return len(e.ids) > 0 || len(e.kinds) > 0 || e.categoryScopeSet
 }
 
+// CollectionPolicyID is the same decision identity written on native channels.
+func CollectionPolicyID(ids, kinds, categories []string) string {
+	return newChannelScope(ids, kinds, categories).policyID()
+}
+
 func (e channelExclusions) policyID() string {
 	b, err := json.Marshal(struct {
 		IDs, Kinds, Categories []string

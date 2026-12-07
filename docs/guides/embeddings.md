@@ -47,6 +47,8 @@ On Studio the selected corpus and query route is ClawRouter’s native OpenAI em
 
 With a live tail and `reconcile_archive = true` in `[search.embeddings]`, the worker visits the archive in bounded message-key pages. Missing or mismatched vectors enter the catch-up queue. Live changes use the fresh queue. The scan cursor is durable per provider, model, dimensions, input version and input limit. Restarting continues the same scan. Identical attested vectors and repeated inputs in a batch can be reused. `worker_concurrency` selects how many bounded requests can run concurrently. Its default is two.
 
+The worker matches the channel’s stored decision to the active configured collection policy and verifies that its guild and channel are live before sending a retained input or committing a result. A stored message in an excluded channel remains withheld. Configure `history_vector_store` with the crawler-owned historical store to reuse independently completed large vectors for an identical attested basis and input.
+
 Native current vectors and their verifiable input bindings are available through [change feed contract 3](change-feed.md). A message content edit or erasure withdraws the previous current result in the same writer transaction. A change of channel permissions must also be enforced by each downstream reader.
 
 ## Credentials

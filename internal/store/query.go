@@ -35,6 +35,7 @@ const (
 var ErrNoCompatibleEmbeddings = errors.New("no compatible message embeddings for provider/model/input version; run discrawl embed --rebuild")
 
 type SemanticSearchOptions struct {
+	ScopePolicy        string
 	RequireAttestation bool
 	QueryVector        []float32
 	Provider           string
@@ -438,7 +439,8 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 	}
 	proofCols := ""
 	if opts.RequireAttestation {
-		clauses = append(clauses, "e.input_chars>0 and length(e.input_sha256)=64 and length(e.source_sha256)=64 and length(e.vector_sha256)=64")
+		args = append(args, opts.ScopePolicy)
+		clauses = append(clauses, embeddingAllowedChannel, "e.input_chars>0 and length(e.input_sha256)=64 and length(e.source_sha256)=64 and length(e.vector_sha256)=64")
 		proofCols = ",m.normalized_content,e.input_sha256,e.source_sha256,e.vector_sha256,e.input_chars"
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, semanticQueryTimeout)

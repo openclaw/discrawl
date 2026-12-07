@@ -559,14 +559,16 @@ func (r *runtime) runEmbed(args []string) error {
 		return configErr(err)
 	}
 	opts := store.EmbeddingDrainOptions{
-		Provider:      r.cfg.Search.Embeddings.Provider,
-		Model:         r.cfg.Search.Embeddings.Model,
-		InputVersion:  store.EmbeddingInputVersion,
-		Dimensions:    r.cfg.Search.Embeddings.Dimensions,
-		Limit:         *limit,
-		BatchSize:     *batchSize,
-		MaxInputChars: r.cfg.Search.Embeddings.MaxInputChars,
-		Now:           r.now,
+		Provider:         r.cfg.Search.Embeddings.Provider,
+		Model:            r.cfg.Search.Embeddings.Model,
+		InputVersion:     store.EmbeddingInputVersion,
+		Dimensions:       r.cfg.Search.Embeddings.Dimensions,
+		ReconcileArchive: r.cfg.Search.Embeddings.ReconcileArchive,
+		ScopePolicy:      r.embeddingCollectionPolicy(),
+		Limit:            *limit,
+		BatchSize:        *batchSize,
+		MaxInputChars:    r.cfg.Search.Embeddings.MaxInputChars,
+		Now:              r.now,
 	}
 	requeued := 0
 	if *rebuild {

@@ -420,9 +420,17 @@ func TestEmbeddingWorkerHonorsBatchAndProviderTimeout(t *testing.T) {
 	require.GreaterOrEqual(t, count, 4)
 }
 
+func allowCorpusFixture(t *testing.T, s *Store) {
+	t.Helper()
+	_, err := s.db.ExecContext(t.Context(), `insert into guilds(id,name,raw_json,updated_at) values('g','fixture','{}','2026-01-01');
+ insert into channels(id,guild_id,kind,name,raw_json,updated_at,collection_scope,scope_policy) values('c','g','text','fixture','{}','2026-01-01','allowed','policy')`)
+	require.NoError(t, err)
+}
+
 func TestEmbeddingReconciliationResumesAndBindsOriginalInput(t *testing.T) {
 	ctx := t.Context()
 	s := liveStore(t)
+	allowCorpusFixture(t, s)
 	for _, id := range []string{"001", "002"} {
 		liveMessage(t, s, id, "雪🐾 suffix "+id)
 	}
@@ -436,6 +444,7 @@ func TestEmbeddingReconciliationResumesAndBindsOriginalInput(t *testing.T) {
 	})
 	opts := liveOpts()
 	opts.ReconcileArchive = true
+	opts.ScopePolicy = "policy"
 	opts.Dimensions = 2
 	opts.MaxInputChars = 2
 	w, err := s.NewEmbeddingWorker(ctx, p, opts)
@@ -498,12 +507,14 @@ func TestEmbeddingResponseIdentityGuard(t *testing.T) {
 
 func TestAttestedSearchAndJournalRepairOfLegacyWriter(t *testing.T) {
 	s := liveStore(t)
+	allowCorpusFixture(t, s)
 	ctx := t.Context()
 	liveMessage(t, s, "100", "source")
 	_, err := s.db.ExecContext(ctx, "update messages set raw_json='{}' where id='100'")
 	require.NoError(t, err)
 	opts := liveOpts()
 	opts.ReconcileArchive = true
+	opts.ScopePolicy = "policy"
 	opts.Dimensions = 2
 	w, err := s.NewEmbeddingWorker(ctx, liveTestProvider(liveVectors), opts)
 	require.NoError(t, err)
@@ -526,7 +537,7 @@ func TestAttestedSearchAndJournalRepairOfLegacyWriter(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.db.ExecContext(ctx, "update message_embeddings set embedding_blob=? where message_id='100'", replacement)
 	require.NoError(t, err)
-	search := SemanticSearchOptions{QueryVector: []float32{1, 0}, Provider: opts.Provider, Model: opts.Model, InputVersion: EmbeddingInputVersion, Dimensions: 2, RequireAttestation: true}
+	search := SemanticSearchOptions{QueryVector: []float32{1, 0}, Provider: opts.Provider, Model: opts.Model, InputVersion: EmbeddingInputVersion, Dimensions: 2, RequireAttestation: true, ScopePolicy: "policy"}
 	hits, err := s.SearchMessagesSemantic(ctx, search)
 	require.NoError(t, err)
 	require.Empty(t, hits)
@@ -553,4 +564,73 @@ func TestAttestedSearchAndJournalRepairOfLegacyWriter(t *testing.T) {
 	require.Equal(t, "100", j.Key)
 	complete(j)
 
+}
+
+func TestCorpusWithholdsExcludedChannelBeforeProviderAndAfterDispatch(t *testing.T) {
+	s := liveStore(t)
+	allowCorpusFixture(t, s)
+	ctx := t.Context()
+	liveMessage(t, s, "101", "eligible")
+	opts := liveOpts()
+	opts.Dimensions = 2
+	opts.ReconcileArchive = true
+	opts.ScopePolicy = "policy"
+	calls := 0
+	w, err := s.NewEmbeddingWorker(ctx, liveTestProvider(func(ctx context.Context, in []string) (embed.EmbeddingBatch, error) {
+		calls++
+		return liveVectors(ctx, in)
+	}), opts)
+	require.NoError(t, err)
+	defer w.queue.reader.Close()
+	j := claimLive(t, w.queue, worker.Fresh)
+	_, err = s.db.ExecContext(ctx, "update channels set scope_policy='retired-policy' where id='c'")
+	require.NoError(t, err)
+	res, err := w.queue.process(ctx, []worker.Job[string]{j})
+	require.NoError(t, err)
+	require.Zero(t, calls)
+	_, err = w.queue.Complete(ctx, j, res[0], time.Now())
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, s.db.QueryRowContext(ctx, "select count(*) from message_embeddings").Scan(&n))
+	require.Zero(t, n)
+	now := time.Now()
+	req := worker.ClaimRequest{Kind: "embeddings", Class: worker.CatchUp, Limit: 2, Now: now, LeaseUntil: now.Add(time.Minute)}
+	noJobs, err := w.queue.Claim(ctx, req)
+	require.NoError(t, err)
+	require.Empty(t, noJobs)
+	_, err = s.db.ExecContext(ctx, "update channels set scope_policy='policy' where id='c'")
+	require.NoError(t, err)
+	next := claimLive(t, w.queue, worker.CatchUp)
+	require.Equal(t, "101", next.Key)
+	out, err := w.queue.process(ctx, []worker.Job[string]{next})
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+	_, err = s.db.ExecContext(ctx, "update channels set collection_scope='excluded' where id='c'")
+	require.NoError(t, err)
+	_, err = w.queue.Complete(ctx, next, out[0], time.Now())
+	require.NoError(t, err)
+	require.NoError(t, s.db.QueryRowContext(ctx, "select count(*) from message_embeddings").Scan(&n))
+	require.Zero(t, n)
+
+}
+
+func TestOneShotCorpusWithdrawsInflightPermission(t *testing.T) {
+	s := liveStore(t)
+	ctx := t.Context()
+	allowCorpusFixture(t, s)
+	liveMessage(t, s, "102", "eligible")
+	opts := liveOpts()
+	opts.ReconcileArchive = true
+	opts.ScopePolicy = "policy"
+	opts.Dimensions = 2
+	p := liveTestProvider(func(ctx context.Context, in []string) (embed.EmbeddingBatch, error) {
+		_, err := s.db.ExecContext(ctx, "update channels set collection_scope='excluded' where id='c'")
+		require.NoError(t, err)
+		return liveVectors(ctx, in)
+	})
+	_, err := s.DrainEmbeddingJobs(ctx, p, opts)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, s.db.QueryRowContext(ctx, "select count(*) from message_embeddings").Scan(&count))
+	require.Zero(t, count)
 }

@@ -13,6 +13,16 @@ import (
 	"github.com/openclaw/crawlkit/embed"
 )
 
+// Native collection scope determines which stored messages may be sent for
+// new model work. Downstream reader tiers still check their own grants.
+const embeddingAllowedChannel = ` exists(select 1 from channels ac
+ join guilds ag on ag.id=ac.guild_id where ac.id=m.channel_id and ac.guild_id=m.guild_id
+ and ac.collection_scope='allowed' and ac.scope_policy=? and length(ac.scope_policy)>0 and ac.deleted_at is null and ag.deleted_at is null) `
+
+func scopeForEmbedding() string {
+	return " and (?=0 or " + embeddingAllowedChannel + ")"
+}
+
 // Rows written before source-input attestation remain readable under their original
 // identities. An external snapshot cannot attest to the bytes sent to a provider.
 func (s *Store) ensureEmbeddingBindings(ctx context.Context) error {
@@ -66,6 +76,14 @@ func finiteSearchVector(v []float32) bool {
 	return nonzero
 }
 
+func usableBoundVector(blob []byte, digest string, dimensions int) bool {
+	if dimensions <= 0 || len(blob) != dimensions*4 || blobSHA256(blob) != digest {
+		return false
+	}
+	v, err := DecodeEmbeddingVector(blob)
+	return err == nil && finiteSearchVector(v)
+}
+
 func validateConfiguredEmbeddingBatch(batch embed.EmbeddingBatch, count int, opts EmbeddingDrainOptions) (int, error) {
 	if batch.Model != "" && batch.Model != opts.Model {
 		return 0, errors.New("embedding response model mismatch")
@@ -107,7 +125,7 @@ func (q *embeddingWorkQueue) seedEmbeddingPage(ctx context.Context, tx *sql.Tx, 
  where state='pending' and priority=0 and available_at<=? and lease_until<=? and exists(select 1 from messages m where m.id=embedding_jobs.message_id and m.guild_id!='@me' and m.deleted_at is null) limit 1 offset ?)`, now, now, limit-1).Scan(&ready); err != nil || ready {
 		return err
 	}
-	identity, err := json.Marshal([]any{q.opts.Provider, q.opts.Model, q.opts.InputVersion, q.opts.Dimensions, q.opts.MaxInputChars})
+	identity, err := json.Marshal([]any{q.opts.Provider, q.opts.Model, q.opts.InputVersion, q.opts.Dimensions, q.opts.MaxInputChars, q.opts.ScopePolicy})
 	if err != nil {
 		return err
 	}
@@ -118,10 +136,12 @@ func (q *embeddingWorkQueue) seedEmbeddingPage(ctx context.Context, tx *sql.Tx, 
 		Through  int64  `json:"through"`
 		Messages string `json:"messages_generation"`
 		Vectors  string `json:"vectors_generation"`
+		Channels string `json:"channels_generation"`
+		Guilds   string `json:"guilds_generation"`
 	}
 	var head, floor int64
-	var messagesGeneration, vectorsGeneration string
-	if err = tx.QueryRowContext(ctx, "select max(coalesce((select max(seq) from change_log),0),compacted_through),compacted_through,(select generation_id from change_feed_tables where table_name='messages'),(select generation_id from change_feed_tables where table_name='message_embeddings') from change_feed_meta where singleton=1").Scan(&head, &floor, &messagesGeneration, &vectorsGeneration); err != nil {
+	var messagesGeneration, vectorsGeneration, channelsGeneration, guildsGeneration string
+	if err = tx.QueryRowContext(ctx, "select max(coalesce((select max(seq) from change_log),0),compacted_through),compacted_through,(select generation_id from change_feed_tables where table_name='messages'),(select generation_id from change_feed_tables where table_name='message_embeddings'),(select generation_id from change_feed_tables where table_name='channels'),(select generation_id from change_feed_tables where table_name='guilds') from change_feed_meta where singleton=1").Scan(&head, &floor, &messagesGeneration, &vectorsGeneration, &channelsGeneration, &guildsGeneration); err != nil {
 		return err
 	}
 	var raw string
@@ -133,19 +153,24 @@ func (q *embeddingWorkQueue) seedEmbeddingPage(ctx context.Context, tx *sql.Tx, 
 		if err = json.Unmarshal([]byte(raw), &cursor); err != nil {
 			return err
 		}
-		if cursor.Messages != messagesGeneration || cursor.Vectors != vectorsGeneration {
+		if cursor.Messages != messagesGeneration || cursor.Vectors != vectorsGeneration || cursor.Channels != channelsGeneration || cursor.Guilds != guildsGeneration {
 			cursor.After = ""
 			cursor.Done = false
 			cursor.Through = head
 		}
 		if cursor.Done && cursor.Through == head {
-			return nil
+			var pending bool
+			if err = tx.QueryRowContext(ctx, "select exists(select 1 from sync_state where scope glob ?)", "worker:embedding-sweep:"+textSHA256(string(identity))+":*").Scan(&pending); err != nil || !pending {
+				return err
+			}
 		}
 	} else {
 		cursor.Through = head
 	}
 	cursor.Messages = messagesGeneration
 	cursor.Vectors = vectorsGeneration
+	cursor.Channels = channelsGeneration
+	cursor.Guilds = guildsGeneration
 	if cursor.Through < floor || cursor.Through > head {
 		cursor.After = ""
 		cursor.Done = false
@@ -174,18 +199,21 @@ func (q *embeddingWorkQueue) seedEmbeddingPage(ctx context.Context, tx *sql.Tx, 
 		}
 		cursor.Done = len(ids) < pageSize
 	}
+	changes := map[string]bool{}
 	if cursor.Through < head {
-		rows, err := tx.QueryContext(ctx, `select seq,case when table_name in ('messages','message_embeddings') then json_extract(row_key,'$[0]') else '' end from change_log where seq>? order by seq limit ?`, cursor.Through, pageSize)
+		rows, err := tx.QueryContext(ctx, `select seq,table_name,case when table_name in ('messages','message_embeddings','channels','guilds') then json_extract(row_key,'$[0]') else '' end from change_log where seq>? order by seq limit ?`, cursor.Through, pageSize)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var id string
-			if err = rows.Scan(&cursor.Through, &id); err != nil {
+			var id, table string
+			if err = rows.Scan(&cursor.Through, &table, &id); err != nil {
 				_ = rows.Close()
 				return err
 			}
-			if id != "" {
+			if table == "channels" || table == "guilds" {
+				changes[table+":"+id] = true
+			} else if id != "" {
 				ids[id] = true
 			}
 		}
@@ -197,6 +225,78 @@ func (q *embeddingWorkQueue) seedEmbeddingPage(ctx context.Context, tx *sql.Tx, 
 			return err
 		}
 	}
+	scopePrefix := "worker:embedding-sweep:" + textSHA256(string(identity)) + ":"
+	for change := range changes {
+		table, id, _ := strings.Cut(change, ":")
+		var allowed bool
+		if table == "channels" {
+			err = tx.QueryRowContext(ctx, `select exists(select 1 from channels c join guilds g on g.id=c.guild_id where c.id=? and c.collection_scope='allowed' and c.scope_policy=? and c.deleted_at is null and g.deleted_at is null)`, id, q.opts.ScopePolicy).Scan(&allowed)
+		} else {
+			err = tx.QueryRowContext(ctx, "select exists(select 1 from guilds where id=? and deleted_at is null)", id).Scan(&allowed)
+		}
+		if err != nil {
+			return err
+		}
+		value := "withheld"
+		if allowed {
+			value = "allowed"
+		}
+		seen := "worker:embedding-admission:" + textSHA256(string(identity)) + ":" + change
+		result, err := tx.ExecContext(ctx, `insert into sync_state(scope,cursor,updated_at) values(?,?,?) on conflict(scope) do update set cursor=excluded.cursor,updated_at=excluded.updated_at where cursor<>excluded.cursor`, seen, value, now)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected > 0 {
+			if _, err = tx.ExecContext(ctx, `insert into sync_state(scope,cursor,updated_at) values(?,'0',?) on conflict(scope) do update set cursor='0',updated_at=excluded.updated_at`, scopePrefix+change, now); err != nil {
+				return err
+			}
+		}
+	}
+	var pending string
+	var pos int64
+	err = tx.QueryRowContext(ctx, "select scope,cursor from sync_state where scope glob ? order by scope limit 1", scopePrefix+"*").Scan(&pending, &pos)
+	if err == nil {
+		table, id, _ := strings.Cut(strings.TrimPrefix(pending, scopePrefix), ":")
+		col := "channel_id"
+		if table == "guilds" {
+			col = "guild_id"
+		}
+		rows, err := tx.QueryContext(ctx, "select rowid,id from messages where "+col+"=? and rowid>? order by rowid limit ?", id, pos, pageSize)
+		if err != nil {
+			return err
+		}
+		count := 0
+		for rows.Next() {
+			var mid string
+			if err = rows.Scan(&pos, &mid); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			ids[mid] = true
+			count++
+		}
+		if err = rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err = rows.Close(); err != nil {
+			return err
+		}
+		if count < pageSize {
+			_, err = tx.ExecContext(ctx, "delete from sync_state where scope=?", pending)
+		} else {
+			_, err = tx.ExecContext(ctx, "update sync_state set cursor=?,updated_at=? where scope=?", pos, now, pending)
+		}
+		if err != nil {
+			return err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	for id := range ids {
 		var src string
 		var ih, sh, vh sql.NullString
@@ -204,8 +304,11 @@ func (q *embeddingWorkQueue) seedEmbeddingPage(ctx context.Context, tx *sql.Tx, 
 		var blob []byte
 		err = tx.QueryRowContext(ctx, `select m.normalized_content,e.input_sha256,e.source_sha256,e.vector_sha256,e.dimensions,e.input_chars,e.embedding_blob from messages m
       left join message_embeddings e on e.message_id=m.id and e.provider=? and e.model=? and e.input_version=?
-      where m.id=? and m.guild_id!='@me' and m.deleted_at is null`, q.opts.Provider, q.opts.Model, q.opts.InputVersion, id).Scan(&src, &ih, &sh, &vh, &dim, &cap, &blob)
+      where m.id=? and m.guild_id!='@me' and m.deleted_at is null`+scopeForEmbedding(), q.opts.Provider, q.opts.Model, q.opts.InputVersion, id, true, q.opts.ScopePolicy).Scan(&src, &ih, &sh, &vh, &dim, &cap, &blob)
 		if errors.Is(err, sql.ErrNoRows) {
+			if _, err = tx.ExecContext(ctx, "delete from message_embeddings where message_id=? and provider=? and model=? and input_version=?", id, q.opts.Provider, q.opts.Model, q.opts.InputVersion); err != nil {
+				return err
+			}
 			continue
 		}
 		if err != nil {

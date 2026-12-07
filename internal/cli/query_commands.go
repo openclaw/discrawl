@@ -211,6 +211,7 @@ func (r *runtime) semanticSearchOptions(opts store.SearchOptions) (store.Semanti
 	return store.SemanticSearchOptions{
 		QueryVector:        queryVector,
 		RequireAttestation: r.cfg.Search.Embeddings.ReconcileArchive,
+		ScopePolicy:        r.embeddingCollectionPolicy(),
 		Provider:           r.cfg.Search.Embeddings.Provider,
 		Model:              r.cfg.Search.Embeddings.Model,
 		InputVersion:       store.EmbeddingInputVersion,

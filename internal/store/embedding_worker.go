@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -72,6 +74,7 @@ type EmbeddingWorker struct {
 	runner *worker.Runner[string, embeddingWorkResult]
 }
 type embeddingWorkQueue struct {
+	historical    *sql.DB
 	store         *Store
 	reader        *crawlstore.Store
 	opts          EmbeddingDrainOptions
@@ -119,11 +122,31 @@ func (s *Store) NewEmbeddingWorker(ctx context.Context, provider embed.Provider,
 		_ = reader.Close()
 		return nil, err
 	}
+	if opts.HistoryVectorStore != "" {
+		path, err := filepath.Abs(opts.HistoryVectorStore)
+		if err != nil {
+			_ = reader.Close()
+			return nil, err
+		}
+		uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+		// Lazy opening keeps Gateway capture independent from an unavailable
+		// optional history cache. New inputs still use the configured provider.
+		q.historical, err = sql.Open("sqlite", uri.String())
+		if err != nil {
+			_ = reader.Close()
+			return nil, err
+		}
+	}
 	return &EmbeddingWorker{queue: q, runner: r}, nil
 }
 
 func (w *EmbeddingWorker) Run(ctx context.Context) error {
-	defer func() { _ = w.queue.reader.Close() }()
+	defer func() {
+		_ = w.queue.reader.Close()
+		if w.queue.historical != nil {
+			_ = w.queue.historical.Close()
+		}
+	}()
 	w.queue.store.setEmbeddingWake(w.runner.Notify)
 	defer w.queue.store.setEmbeddingWake(nil)
 	done := make(chan struct{})
@@ -244,7 +267,7 @@ func (q *embeddingWorkQueue) process(ctx context.Context, jobs []worker.Job[stri
 	byDigest := map[string]int{}
 	for i, j := range jobs {
 		var text string
-		err := q.reader.DB().QueryRowContext(ctx, `select m.normalized_content from messages m join embedding_jobs j on j.message_id=m.id where m.id=? and m.deleted_at is null and m.guild_id!='@me' and j.revision=? and j.lease_token=?`, j.Key, j.Revision, j.Token).Scan(&text)
+		err := q.reader.DB().QueryRowContext(ctx, `select m.normalized_content from messages m join embedding_jobs j on j.message_id=m.id where m.id=? and m.deleted_at is null and m.guild_id!='@me' and j.revision=? and j.lease_token=?`+scopeForEmbedding(), j.Key, j.Revision, j.Token, q.opts.ReconcileArchive, q.opts.ScopePolicy).Scan(&text)
 		if errors.Is(err, sql.ErrNoRows) {
 			results[i].empty = true
 			continue
@@ -269,15 +292,24 @@ func (q *embeddingWorkQueue) process(ctx context.Context, jobs []worker.Job[stri
 			err = q.reader.DB().QueryRowContext(ctx, `select embedding_blob,vector_sha256 from message_embeddings
              where provider=? and model=? and input_version=? and dimensions=? and input_sha256<>'' and input_sha256=? limit 1`,
 				q.opts.Provider, q.opts.Model, q.opts.InputVersion, q.opts.Dimensions, digest).Scan(&blob, &vectorHash)
-			if err == nil && len(blob) == q.opts.Dimensions*4 && blobSHA256(blob) == vectorHash {
-				v, decodeErr := DecodeEmbeddingVector(blob)
-				if decodeErr == nil && finiteSearchVector(v) {
-					results[i].blob = blob
-					results[i].dimensions = q.opts.Dimensions
-					continue
-				}
-			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, &worker.Failure{Code: "embedding_read_failed", Pause: true}
+			}
+			if err != nil || !usableBoundVector(blob, vectorHash, q.opts.Dimensions) {
+				blob = nil
+				if q.historical != nil {
+					err = q.historical.QueryRowContext(ctx, `select embedding_blob,vector_sha256 from embedding_history_values
+                      where model=? and dimensions=? and basis=? and input_sha256=? and embedding_blob is not null`,
+						q.opts.Model, q.opts.Dimensions, q.opts.InputVersion, digest).Scan(&blob, &vectorHash)
+					if err != nil || !usableBoundVector(blob, vectorHash, q.opts.Dimensions) {
+						blob = nil
+					}
+				}
+			}
+			if blob != nil {
+				results[i].blob = blob
+				results[i].dimensions = q.opts.Dimensions
+				continue
 			}
 		}
 		byDigest[digest] = len(inputs)
@@ -344,7 +376,7 @@ func (q *embeddingWorkQueue) Complete(ctx context.Context, j worker.Job[string],
 		return false, err
 	}
 	var current string
-	err = tx.QueryRowContext(ctx, `select normalized_content from messages where id=? and deleted_at is null and guild_id!='@me'`, j.Key).Scan(&current)
+	err = tx.QueryRowContext(ctx, `select m.normalized_content from messages m where m.id=? and m.deleted_at is null and m.guild_id!='@me'`+scopeForEmbedding(), j.Key, q.opts.ReconcileArchive, q.opts.ScopePolicy).Scan(&current)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err = tx.ExecContext(ctx, `delete from embedding_jobs where message_id=?`, j.Key); err != nil {
 			return false, err

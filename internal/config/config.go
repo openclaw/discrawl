@@ -99,6 +99,7 @@ type ShareFilterConfig struct {
 }
 
 type EmbeddingsConfig struct {
+	HistoryVectorStore   string `toml:"history_vector_store,omitempty"`
 	ReconcileArchive     bool   `toml:"reconcile_archive,omitempty"`
 	WorkerConcurrency    int    `toml:"worker_concurrency,omitempty"`
 	Enabled              bool   `toml:"enabled"`

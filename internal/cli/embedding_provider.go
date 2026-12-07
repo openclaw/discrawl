@@ -10,6 +10,7 @@ import (
 	"github.com/openclaw/crawlkit/embed"
 	"github.com/openclaw/discrawl/internal/config"
 	"github.com/openclaw/discrawl/internal/inferencemetrics"
+	"github.com/openclaw/discrawl/internal/syncer"
 )
 
 func newEmbeddingProvider(cfg config.EmbeddingsConfig) (embed.Provider, error) {
@@ -74,4 +75,8 @@ func checkEmbeddingProvider(ctx context.Context, cfg config.EmbeddingsConfig) em
 		}
 	}
 	return result
+}
+
+func (r *runtime) embeddingCollectionPolicy() string {
+	return syncer.CollectionPolicyID(r.cfg.Sync.ExcludeChannelIDs, r.cfg.Sync.ExcludeChannelKinds, r.cfg.Sync.IncludeCategoryIDs)
 }
