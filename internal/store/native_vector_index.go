@@ -37,6 +37,10 @@ func finiteSearchVector(values []float32) bool {
 // records within one attached SQLite read transaction. The primary archive is
 // unchanged. Opening the sidecar read-only never creates a missing store.
 func (s *Store) openNativeVectorIndex(ctx context.Context, opts SemanticSearchOptions) (*sql.Tx, func(), error) {
+	return s.nativeVectorTransaction(ctx, opts, false)
+}
+
+func (s *Store) nativeVectorTransaction(ctx context.Context, opts SemanticSearchOptions, writable bool) (*sql.Tx, func(), error) {
 	if opts.Provider != "openai" || opts.Model != "text-embedding-3-large" || opts.Dimensions != 3072 || opts.InputVersion != EmbeddingInputVersion || opts.MaxInputChars <= 0 {
 		return nil, nil, errors.New("native vector index model mismatch")
 	}
@@ -68,12 +72,20 @@ func (s *Store) openNativeVectorIndex(ctx context.Context, opts SemanticSearchOp
 		_, _ = conn.ExecContext(context.Background(), "detach database discrawl_vectors")
 		_ = conn.Close()
 	}
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: !writable})
 	if err != nil {
 		closeIndex()
 		return nil, nil, err
 	}
 	finish := func() { rollback(tx); closeIndex() }
+	if writable {
+		// Establish the canonical source writer lock before observing either
+		// publication. The no-match predicate changes no row or source cursor.
+		if _, err = tx.ExecContext(ctx, "update main.sync_state set cursor=cursor where 0"); err != nil {
+			finish()
+			return nil, nil, err
+		}
+	}
 	var contract, identity, policy, feed, availability string
 	if err = tx.QueryRowContext(ctx, `select max(case name when 'contract' then value end),max(case name when 'identity' then value end),max(case name when 'collection_policy' then value end),max(case name when 'feed_id' then value end),coalesce(max(case name when 'availability' then value end),'unknown') from discrawl_vectors.embedding_history_meta where name in ('contract','identity','collection_policy','feed_id','availability')`).Scan(&contract, &identity, &policy, &feed, &availability); err != nil {
 		finish()

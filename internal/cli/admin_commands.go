@@ -336,6 +336,8 @@ func (r *runtime) runTail(args []string) error {
 	repairEvery := fs.Duration("repair-every", mustDuration(r.cfg.Sync.RepairEvery), "")
 	repairOnStart := fs.Bool("repair-on-start", false, "")
 	withEmbeddings := fs.Bool("with-embeddings", false, "")
+	retireSmall := fs.String("retire-small-receipt", "", "")
+	compactSmall := fs.Bool("compact-retired-small", false, "")
 	embedLive := fs.Bool("embed-live", false, "")
 	replayFailuresOnly := fs.Bool("replay-failures-only", false, "")
 	replayLimit := fs.Int("replay-limit", syncer.TailMessageReplayLimit, "")
@@ -404,6 +406,30 @@ func (r *runtime) runTail(args []string) error {
 	}
 	if *embedLive {
 		return r.runTailWithEmbeddingWorker(ctx, guildIDs, *repairEvery)
+	}
+	if *compactSmall && *retireSmall == "" {
+		return usageErr(errors.New("--compact-retired-small requires --retire-small-receipt"))
+	}
+	if *retireSmall != "" {
+		cfg := r.cfg.Search.Embeddings
+		if cfg.NativeIndex == "" || *embedLive {
+			return configErr(errors.New("retirement requires the authoritative native sidecar"))
+		}
+		work, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			err := r.store.RetireSmallCurrent(work, store.SemanticSearchOptions{NativeIndex: cfg.NativeIndex, ScopePolicy: r.embeddingCollectionPolicy(), Model: cfg.Model, Provider: cfg.Provider, Dimensions: cfg.Dimensions, MaxInputChars: cfg.MaxInputChars, InputVersion: store.EmbeddingInputVersion}, *retireSmall)
+			if err == nil && *compactSmall {
+				err = r.store.CompactRetiredSmall(work, *retireSmall)
+			}
+			if err != nil && !errors.Is(err, context.Canceled) {
+				r.logger.Error("small vector retirement stopped", "error", err)
+			} else if err == nil {
+				r.logger.Info("small vector retirement reached end of current index")
+			}
+		}()
+		defer func() { cancel(); <-done }()
 	}
 	return r.syncer.RunTail(ctx, guildIDs, *repairEvery)
 }
