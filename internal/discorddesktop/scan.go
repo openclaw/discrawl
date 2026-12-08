@@ -387,7 +387,7 @@ func cacheFileHasRouteHint(rootFS *os.Root, relPath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return channelRouteRE.Match(data) || apiMessagesRouteRE.Match(data), nil
+	return channelRouteRE.Match(data) || apiMessagesRouteRE.Match(data) || channelIconRouteRE.Match(data), nil
 }
 
 func readFilePrefix(rootFS *os.Root, relPath string) ([]byte, error) {

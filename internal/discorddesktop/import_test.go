@@ -367,6 +367,37 @@ func TestImportClassifiesMessagesFromCachedChannelRoutes(t *testing.T) {
 	require.Equal(t, [][]string{{"Discord Desktop Guild 999999999999999998"}}, guildRows)
 }
 
+func TestImportClassifiesGroupDMMessagesFromCachedChannelIcon(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cachePath := filepath.Join(dir, "Cache", "Cache_Data")
+	require.NoError(t, os.MkdirAll(cachePath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(cachePath, "icon_0"), []byte("1/0/https://cdn.discordapp.com/channel-icons/111111111111111131/0123456789abcdef0123456789abcdef.png?size=32\n\x89PNG"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cachePath, "group_0"), []byte(`https://discord.com/api/v9/channels/111111111111111131/messages?limit=50
+[{"id":"333333333333333341","channel_id":"111111111111111131","content":"group dm hello","timestamp":"2026-12-07T18:20:43Z","author":{"id":"222222222222222231","username":"alice"}},{"id":"333333333333333342","channel_id":"111111111111111131","content":"group dm reply","timestamp":"2026-12-07T18:21:43Z","author":{"id":"222222222222222232","username":"bob"}}]`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cachePath, "guild_0"), []byte(`https://discord.com/api/v9/channels/111111111111111132/messages?limit=50
+[{"id":"333333333333333343","channel_id":"111111111111111132","content":"unproven channel","timestamp":"2026-12-07T18:22:43Z","author":{"id":"222222222222222233","username":"carol"}}]`), 0o600))
+
+	dbPath := filepath.Join(dir, "discrawl.db")
+	st, err := store.Open(ctx, dbPath)
+	require.NoError(t, err)
+	defer func() { _ = st.Close() }()
+
+	stats, err := Import(ctx, st, Options{Path: dir})
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.DMMessages)
+	require.Equal(t, 1, stats.DMChannels)
+	require.Equal(t, 1, stats.SkippedMessages)
+
+	results, err := st.SearchMessages(ctx, store.SearchOptions{Query: "group dm", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.Equal(t, DirectMessageGuildID, result.GuildID)
+		require.Equal(t, "111111111111111131", result.ChannelID)
+	}
+}
+
 func TestImportClassifiesGzipCacheMessagesFromRendererRoutes(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

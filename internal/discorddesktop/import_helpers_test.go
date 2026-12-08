@@ -76,12 +76,16 @@ func TestCacheFileHasRouteHint(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "route"), []byte("https://discord.com/api/v9/channels/111111111111111121/messages?limit=50"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain"), []byte("no discord route here"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "icon"), []byte("1/0/https://cdn.discordapp.com/channel-icons/111111111111111131/abc.png"), 0o600))
 
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	defer func() { _ = root.Close() }()
 
 	ok, err := cacheFileHasRouteHint(root, "route")
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = cacheFileHasRouteHint(root, "icon")
 	require.NoError(t, err)
 	require.True(t, ok)
 	ok, err = cacheFileHasRouteHint(root, "plain")
