@@ -69,6 +69,38 @@ class HistoryContractTests(unittest.TestCase):
             if checked==4:self.src.execute("update messages set deleted_at='2026-01-03'")
             return original(*args)
         with patch.dict(drain.__globals__,produce=revoked,authorized_input=authorize),concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            drain(self.src,self.dest,executor,Args,8,False)
+            drain(self.src,self.dest,executor,Args,8,False,lambda:None,lambda group:[True]*len(group))
         self.assertEqual(self.dest.execute('select count(embedding_blob) from embedding_history_values').fetchone(),(0,))
+    def test_standing_unjournaled_event_audit(self):
+        self.ingest()
+        self.src.execute("delete from message_events where event_id=1")
+        MODULE['audit_events'](self.src,self.dest,8,now=1000000)
+        self.assertEqual(self.dest.execute('select count(*) from embedding_history_bindings where kind=?',(EVENTS,)).fetchone(),(0,))
+        self.src.execute("insert into message_events values(1,'g','c','m','2026-01-01','update',?)",(json.dumps(dict(id='m',channel_id='c',guild_id='g',content='edited')),))
+        MODULE['audit_events'](self.src,self.dest,8,now=1000031)
+        self.assertEqual(self.dest.execute('select source_sha256 from embedding_history_bindings where kind=?',(EVENTS,)).fetchone(),(sha('edited'),))
+    def test_bad_provider_input_isolated(self):
+        run=MODULE['deliver']
+        def fake(binary,config,items):
+            if 'bad' in items:raise RuntimeError('history provider HTTP 400')
+            return [b'ok']*len(items)
+        group=[('basis',s,s) for s in ['good','bad','fine']]
+        with patch.dict(run.__globals__,produce=fake):
+            self.assertEqual(run('b','c',group,lambda:None,lambda items:[True]*len(items)),[b'ok',None,b'ok'])
+    def test_400_retry_rechecks_revoked_owner(self):
+        run=MODULE['deliver'];sent=[]
+        def provider(binary,config,texts):
+            sent.append(texts)
+            if len(sent)==1:raise RuntimeError('history provider HTTP 400')
+            return [b'ok']*len(texts)
+        def owners(group):return [not sent or item[2]!='withdraw' for item in group]
+        group=[('basis',s,s) for s in ['withdraw','allowed']]
+        with patch.dict(run.__globals__,produce=provider):
+            self.assertEqual(run('b','c',group,lambda:None,owners),[False,b'ok'])
+        self.assertEqual(sent,[['withdraw','allowed'],['allowed']])
+    def test_unknown_archive_is_never_migrated(self):
+        tmp=pathlib.Path(self.tmp.name)/'unrelated.sqlite'
+        c=sqlite3.connect(tmp);c.execute('create table preserved(v)');c.close()
+        with self.assertRaises(ValueError):MODULE['connect_dest'](tmp,'new identity')
+        c=sqlite3.connect(tmp);self.assertEqual(c.execute("select name from sqlite_schema where type='table'").fetchall(),[('preserved',)]);c.close()
 if __name__=='__main__':unittest.main()

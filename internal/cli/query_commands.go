@@ -152,20 +152,20 @@ func (r *runtime) searchMessagesHybrid(opts store.SearchOptions) ([]store.Search
 	if !r.cfg.Search.Embeddings.Enabled {
 		return r.store.SearchMessages(r.ctx, opts)
 	}
-	hasEmbeddings, err := r.store.HasMessageEmbeddings(
-		r.ctx,
-		r.cfg.Search.Embeddings.Provider,
-		r.cfg.Search.Embeddings.Model,
-		store.EmbeddingInputVersion,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if !hasEmbeddings {
-		return r.store.SearchMessages(r.ctx, opts)
+	if r.cfg.Search.Embeddings.NativeIndex == "" {
+		hasEmbeddings, err := r.store.HasMessageEmbeddings(r.ctx, r.cfg.Search.Embeddings.Provider, r.cfg.Search.Embeddings.Model, store.EmbeddingInputVersion)
+		if err != nil {
+			return nil, err
+		}
+		if !hasEmbeddings {
+			return r.store.SearchMessages(r.ctx, opts)
+		}
 	}
 	semanticOpts, err := r.semanticSearchOptions(opts)
 	if err != nil {
+		if r.cfg.Search.Embeddings.NativeIndex != "" {
+			return nil, err
+		}
 		return r.store.SearchMessages(r.ctx, opts)
 	}
 	results, err := r.store.SearchMessagesHybrid(r.ctx, opts, semanticOpts)
@@ -181,6 +181,9 @@ func (r *runtime) searchMessagesHybrid(opts store.SearchOptions) ([]store.Search
 func (r *runtime) semanticSearchOptions(opts store.SearchOptions) (store.SemanticSearchOptions, error) {
 	if !r.cfg.Search.Embeddings.Enabled {
 		return store.SemanticSearchOptions{}, errors.New("embeddings are disabled; enable [search.embeddings] first")
+	}
+	if cfg := r.cfg.Search.Embeddings; cfg.NativeIndex != "" && (cfg.Provider != "openai" || cfg.Model != "text-embedding-3-large" || cfg.Dimensions != 3072 || cfg.BaseURL != "https://clawrouter.openclaw.ai/v1/native/openai/v1") {
+		return store.SemanticSearchOptions{}, errors.New("native vector index requires the configured ClawRouter large-model route")
 	}
 	providerFactory := r.newEmbed
 	if providerFactory == nil {
@@ -209,19 +212,20 @@ func (r *runtime) semanticSearchOptions(opts store.SearchOptions) (store.Semanti
 		dimensions = len(queryVector)
 	}
 	return store.SemanticSearchOptions{
-		QueryVector:        queryVector,
-		RequireAttestation: r.cfg.Search.Embeddings.ReconcileArchive,
-		ScopePolicy:        r.embeddingCollectionPolicy(),
-		Provider:           r.cfg.Search.Embeddings.Provider,
-		Model:              r.cfg.Search.Embeddings.Model,
-		InputVersion:       store.EmbeddingInputVersion,
-		Dimensions:         dimensions,
-		VectorBackend:      r.cfg.Search.Embeddings.VectorBackend,
-		GuildIDs:           opts.GuildIDs,
-		Channel:            opts.Channel,
-		Author:             opts.Author,
-		Limit:              opts.Limit,
-		IncludeEmpty:       opts.IncludeEmpty,
+		QueryVector:   queryVector,
+		NativeIndex:   r.cfg.Search.Embeddings.NativeIndex,
+		MaxInputChars: r.cfg.Search.Embeddings.MaxInputChars,
+		ScopePolicy:   r.embeddingCollectionPolicy(),
+		Provider:      r.cfg.Search.Embeddings.Provider,
+		Model:         r.cfg.Search.Embeddings.Model,
+		InputVersion:  store.EmbeddingInputVersion,
+		Dimensions:    dimensions,
+		VectorBackend: r.cfg.Search.Embeddings.VectorBackend,
+		GuildIDs:      opts.GuildIDs,
+		Channel:       opts.Channel,
+		Author:        opts.Author,
+		Limit:         opts.Limit,
+		IncludeEmpty:  opts.IncludeEmpty,
 	}, nil
 }
 

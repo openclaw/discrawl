@@ -22,7 +22,7 @@ func (r *runtime) runHistoryEmbeddingBatch(in io.Reader) error {
 		return errors.New("history vector model configuration mismatch")
 	}
 	var texts []string
-	dec := json.NewDecoder(in)
+	dec := json.NewDecoder(io.LimitReader(in, 64<<20))
 	if err := dec.Decode(&texts); err != nil {
 		return errors.New("invalid history input batch")
 	}

@@ -35,19 +35,20 @@ const (
 var ErrNoCompatibleEmbeddings = errors.New("no compatible message embeddings for provider/model/input version; run discrawl embed --rebuild")
 
 type SemanticSearchOptions struct {
-	ScopePolicy        string
-	RequireAttestation bool
-	QueryVector        []float32
-	Provider           string
-	Model              string
-	InputVersion       string
-	Dimensions         int
-	VectorBackend      string
-	GuildIDs           []string
-	Channel            string
-	Author             string
-	Limit              int
-	IncludeEmpty       bool
+	ScopePolicy   string
+	NativeIndex   string
+	MaxInputChars int
+	QueryVector   []float32
+	Provider      string
+	Model         string
+	InputVersion  string
+	Dimensions    int
+	VectorBackend string
+	GuildIDs      []string
+	Channel       string
+	Author        string
+	Limit         int
+	IncludeEmpty  bool
 }
 
 func (s *Store) GetSyncState(ctx context.Context, scope string) (string, error) {
@@ -438,21 +439,36 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 		clauses = append(clauses, "trim(coalesce(m.normalized_content, '')) <> ''")
 	}
 	proofCols := ""
-	if opts.RequireAttestation {
+	if opts.NativeIndex != "" {
 		args = append(args, opts.ScopePolicy)
-		clauses = append(clauses, embeddingAllowedChannel, "e.input_chars>0 and length(e.input_sha256)=64 and length(e.source_sha256)=64 and length(e.vector_sha256)=64")
-		proofCols = ",m.normalized_content,e.input_sha256,e.source_sha256,e.vector_sha256,e.input_chars"
+		if opts.Channel != "" {
+			clauses = append(clauses, "e.channel_id in (select id from channels where id=? or name like ?)")
+			args = append(args[:len(args)-1], opts.Channel, "%"+opts.Channel+"%", opts.ScopePolicy)
+		}
+		clauses = append(clauses, embeddingAllowedChannel, "e.observed_at=m.updated_at and e.guild_id=m.guild_id and e.channel_id=m.channel_id and e.native_key=json_array(m.id) and e.record_sha256=e.source_sha256 and length(e.input_sha256)=64 and length(e.source_sha256)=64 and length(e.vector_sha256)=64")
+		proofCols = ",m.normalized_content,e.input_sha256,e.source_sha256,e.vector_sha256"
 	}
-	queryCtx, cancel := context.WithTimeout(ctx, semanticQueryTimeout)
+	queryCtx := ctx
+	var cancel context.CancelFunc
+	if opts.NativeIndex == "" {
+		queryCtx, cancel = context.WithTimeout(ctx, semanticQueryTimeout)
+	} else {
+		queryCtx, cancel = context.WithCancel(ctx)
+	}
 	defer cancel()
 	var reader storedb.DBTX = s.db
-	if opts.RequireAttestation {
-		tx, err := s.db.BeginTx(queryCtx, &sql.TxOptions{ReadOnly: true})
+	source := "message_embeddings"
+	if opts.NativeIndex != "" {
+		tx, closeIndex, err := s.openNativeVectorIndex(queryCtx, opts)
 		if err != nil {
 			return nil, err
 		}
-		defer rollback(tx)
+		defer closeIndex()
 		reader = tx
+		source = `(select b.message_id,b.guild_id,b.channel_id,b.native_key,b.observed_at,b.input_sha256,b.source_sha256,b.record_sha256,
+          'openai' as provider,b.basis as input_version,v.model,v.dimensions,v.embedding_blob,v.vector_sha256
+          from discrawl_vectors.embedding_history_bindings b join discrawl_vectors.embedding_history_values v using(basis,input_sha256)
+          where b.kind='messages' and v.embedding_blob is not null)`
 	}
 	rows, err := reader.QueryContext(queryCtx, `
 		select
@@ -460,7 +476,7 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 			m.created_at,
 			e.dimensions,
 			e.embedding_blob `+proofCols+`
-		from message_embeddings e
+		from `+source+` e
 		join messages m on m.id = e.message_id
 		left join channels c on c.id = m.channel_id
 		where `+strings.Join(clauses, " and ")+`
@@ -501,13 +517,12 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 			dimensions int
 			blob       []byte
 		)
-		if opts.RequireAttestation {
+		if opts.NativeIndex != "" {
 			var source, ih, sh, vh string
-			var cap int
-			if err := rows.Scan(&messageID, &created, &dimensions, &blob, &source, &ih, &sh, &vh, &cap); err != nil {
+			if err := rows.Scan(&messageID, &created, &dimensions, &blob, &source, &ih, &sh, &vh); err != nil {
 				return nil, err
 			}
-			if sh != textSHA256(source) || ih != textSHA256(capRunes(source, cap)) || vh != blobSHA256(blob) {
+			if sh != textSHA256(source) || ih != textSHA256(capRunes(source, opts.MaxInputChars)) || vh != blobSHA256(blob) {
 				continue
 			}
 		} else if err := rows.Scan(&messageID, &created, &dimensions, &blob); err != nil {
@@ -558,6 +573,9 @@ func (s *Store) SearchMessagesSemantic(ctx context.Context, opts SemanticSearchO
 		}
 	}
 	if len(ranked) == 0 {
+		if opts.NativeIndex != "" {
+			return []SearchResult{}, nil
+		}
 		compatible, err := hasCompatibleMessageEmbeddings(ctx, reader, opts)
 		if err != nil {
 			return nil, err

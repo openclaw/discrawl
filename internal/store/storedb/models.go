@@ -183,10 +183,6 @@ type MessageEmbedding struct {
 	Dimensions    int64
 	EmbeddingBlob []byte
 	EmbeddedAt    string
-	InputSha256   string
-	SourceSha256  string
-	InputChars    int64
-	VectorSha256  string
 }
 
 type MessageEmbeddingHistory struct {

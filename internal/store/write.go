@@ -800,7 +800,7 @@ func (s *Store) upsertMessageTx(
 		if err := archiveMessageEmbeddings(ctx, tx, message.ID, previousNormalized.String); err != nil {
 			return true, err
 		}
-		if err := rebindCurrentEmbeddings(ctx, tx, message.ID, message.NormalizedContent); err != nil {
+		if err := qtx.DeleteMessageEmbeddingsByMessage(ctx, message.ID); err != nil {
 			return true, err
 		}
 		if !opts.EnqueueEmbedding {
@@ -872,7 +872,7 @@ func (s *Store) upsertMessageTx(
 		if _, err := tx.ExecContext(ctx, `update embedding_jobs set revision=revision+1,lease_token='',lease_until='',available_at='',priority=?,enqueued_at=? where message_id=?`, priority, now, message.ID); err != nil {
 			return true, err
 		}
-		if err := rebindCurrentEmbeddings(ctx, tx, message.ID, message.NormalizedContent); err != nil {
+		if err := qtx.DeleteMessageEmbeddingsByMessage(ctx, message.ID); err != nil {
 			return true, err
 		}
 	}
@@ -1608,5 +1608,5 @@ func (s *Store) refreshUnchangedMessageTx(ctx context.Context, tx *sql.Tx, qtx *
 	if _, err := tx.ExecContext(ctx, `update embedding_jobs set revision=revision+1,lease_token='',lease_until='',available_at='',priority=?,enqueued_at=? where message_id=?`, priority, now, message.ID); err != nil {
 		return err
 	}
-	return rebindCurrentEmbeddings(ctx, tx, message.ID, message.NormalizedContent)
+	return qtx.DeleteMessageEmbeddingsByMessage(ctx, message.ID)
 }

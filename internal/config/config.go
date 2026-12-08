@@ -99,9 +99,7 @@ type ShareFilterConfig struct {
 }
 
 type EmbeddingsConfig struct {
-	HistoryVectorStore   string `toml:"history_vector_store,omitempty"`
-	ReconcileArchive     bool   `toml:"reconcile_archive,omitempty"`
-	WorkerConcurrency    int    `toml:"worker_concurrency,omitempty"`
+	NativeIndex          string `toml:"native_index,omitempty"`
 	Enabled              bool   `toml:"enabled"`
 	Provider             string `toml:"provider"`
 	Model                string `toml:"model"`
@@ -383,9 +381,6 @@ func (c *Config) Normalize() error {
 	}
 	if c.Search.Embeddings.BatchSize <= 0 {
 		c.Search.Embeddings.BatchSize = 64
-	}
-	if c.Search.Embeddings.WorkerConcurrency < 0 {
-		return errors.New("search.embeddings.worker_concurrency must not be negative")
 	}
 	if c.Search.Embeddings.Dimensions < 0 {
 		return errors.New("search.embeddings.dimensions must not be negative")

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,19 +21,14 @@ const (
 )
 
 type EmbeddingDrainOptions struct {
-	ScopePolicy        string
-	HistoryVectorStore string
-	ReconcileArchive   bool
-	Concurrency        int
-	Dimensions         int
-	RequestTimeout     time.Duration
-	Provider           string
-	Model              string
-	InputVersion       string
-	Limit              int
-	BatchSize          int
-	MaxInputChars      int
-	Now                func() time.Time
+	RequestTimeout time.Duration
+	Provider       string
+	Model          string
+	InputVersion   string
+	Limit          int
+	BatchSize      int
+	MaxInputChars  int
+	Now            func() time.Time
 }
 
 type EmbeddingDrainStats struct {
@@ -95,20 +89,6 @@ func (s *Store) DrainEmbeddingJobs(ctx context.Context, provider embed.Provider,
 		return nil
 	}
 	for _, job := range jobs {
-		if opts.ReconcileArchive {
-			var allowed bool
-			if err := s.db.QueryRowContext(ctx, `select exists(select 1 from messages m where m.id=? and m.deleted_at is null and m.guild_id!='@me' and `+embeddingAllowedChannel+`)`, job.MessageID, opts.ScopePolicy).Scan(&allowed); err != nil {
-				return stats, err
-			}
-			if !allowed {
-				if err := s.markEmbeddingJobsDone(ctx, opts, []embeddingJob{job}); err != nil {
-					return stats, err
-				}
-				stats.Processed++
-				stats.Skipped++
-				continue
-			}
-		}
 		if !sameEmbeddingIdentity(job, opts) {
 			resetAttempts := !emptyEmbeddingIdentity(job)
 			if err := s.resetEmbeddingJobIdentity(ctx, job.MessageID, opts, resetAttempts); err != nil {
@@ -261,7 +241,7 @@ func (s *Store) processEmbeddingBatch(ctx context.Context, provider embed.Provid
 		stats.Failed += len(jobs)
 		return embed.IsRateLimitError(err), nil
 	}
-	dimensions, err := validateConfiguredEmbeddingBatch(batch, len(jobs), opts)
+	dimensions, err := validateEmbeddingBatch(batch, len(jobs))
 	if err != nil {
 		if markErr := s.markEmbeddingJobsFailed(ctx, opts, jobs, err); markErr != nil {
 			return false, markErr
@@ -374,34 +354,19 @@ func (s *Store) storeEmbeddingBatch(ctx context.Context, opts EmbeddingDrainOpti
 	qtx := s.q.WithTx(tx)
 	embeddedAt := opts.Now().Format(timeLayout)
 	for i, job := range jobs {
-		if opts.ReconcileArchive {
-			var current string
-			err := tx.QueryRowContext(ctx, `select m.normalized_content from messages m where m.id=? and m.deleted_at is null and m.guild_id!='@me' and `+embeddingAllowedChannel, job.MessageID, opts.ScopePolicy).Scan(&current)
-			if errors.Is(err, sql.ErrNoRows) {
-				if _, err = tx.ExecContext(ctx, "delete from embedding_jobs where message_id=?", job.MessageID); err != nil {
-					return err
-				}
-				if _, err = tx.ExecContext(ctx, "delete from message_embeddings where message_id=?", job.MessageID); err != nil {
-					return err
-				}
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if capRunes(current, opts.MaxInputChars) != capRunes(job.NormalizedContent, opts.MaxInputChars) {
-				if _, err = tx.ExecContext(ctx, "update embedding_jobs set state='pending',locked_at=null,lease_until='',lease_token='',priority=1,revision=revision+1 where message_id=?", job.MessageID); err != nil {
-					return err
-				}
-				continue
-			}
-			job.NormalizedContent = current
-		}
 		blob, err := EncodeEmbeddingVector(vectors[i])
 		if err != nil {
 			return err
 		}
-		if err := writeNativeEmbedding(ctx, tx, opts, job.MessageID, job.NormalizedContent, dimensions, blob, embeddedAt); err != nil {
+		if err := qtx.UpsertMessageEmbedding(ctx, storedb.UpsertMessageEmbeddingParams{
+			MessageID:     job.MessageID,
+			Provider:      opts.Provider,
+			Model:         opts.Model,
+			InputVersion:  opts.InputVersion,
+			Dimensions:    int64(dimensions),
+			EmbeddingBlob: blob,
+			EmbeddedAt:    embeddedAt,
+		}); err != nil {
 			return err
 		}
 		if err := qtx.MarkEmbeddingJobDone(ctx, storedb.MarkEmbeddingJobDoneParams{

@@ -66,6 +66,7 @@ func (r *runtime) runMetadata(args []string) error {
 }
 
 type archiveControlStatus struct {
+	NativeEmbeddings       map[string]any               `json:"native_embeddings,omitempty"`
 	TextRepair             []store.TextRepairProgress   `json:"text_repair,omitempty"`
 	UnresolvedFailures     int                          `json:"unresolved_failures"`
 	OldestFailureAt        time.Time                    `json:"oldest_failure_at,omitzero"`

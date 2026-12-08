@@ -166,7 +166,7 @@ func (r *runtime) runSync(args []string) error {
 		IncludeStoredThreads: *includeStoredThreads,
 		Concurrency:          *concurrency,
 		Since:                sinceTime,
-		Embeddings:           *withEmbeddings,
+		Embeddings:           *withEmbeddings && r.cfg.Search.Embeddings.NativeIndex == "",
 		SkipMembers:          syncSkipsMembers(*skipMembers, *withMembers, defaultLatest),
 		RequireMembers:       *withMembers,
 		LatestOnly:           syncLatestOnly(*latestOnly, defaultLatest),
@@ -371,6 +371,10 @@ func (r *runtime) runTail(args []string) error {
 	} else if *repairOnStart {
 		return errors.New("startup tail repair is unavailable")
 	}
+	if r.cfg.Search.Embeddings.NativeIndex != "" {
+		*embedLive = false
+		*withEmbeddings = false
+	}
 	if *embedLive && !r.cfg.Search.Embeddings.Enabled {
 		return usageErr(errors.New("--embed-live requires embeddings enabled in config"))
 	}
@@ -524,12 +528,26 @@ func (r *runtime) runStatus(args []string) error {
 				needsUpdate = share.NeedsImport(r.ctx, r.store, staleAfter) || share.HasPendingReplacement(r.ctx, r.store)
 			}
 		}
+		if index := r.cfg.Search.Embeddings.NativeIndex; index != "" && r.store != nil {
+			status.BackgroundWork = nil
+			current := controlStatus(r.configPath, r.cfg, status, needsUpdate)
+			projection, err := r.store.NativeVectorStatus(r.ctx, store.SemanticSearchOptions{NativeIndex: index, Provider: r.cfg.Search.Embeddings.Provider, Model: r.cfg.Search.Embeddings.Model, Dimensions: r.cfg.Search.Embeddings.Dimensions, InputVersion: store.EmbeddingInputVersion, MaxInputChars: r.cfg.Search.Embeddings.MaxInputChars, ScopePolicy: r.embeddingCollectionPolicy()})
+			if err != nil {
+				current.NativeEmbeddings = map[string]any{"available": false}
+			} else {
+				current.NativeEmbeddings = projection
+			}
+			return r.print(current)
+		}
 		return r.print(controlStatus(r.configPath, r.cfg, status, needsUpdate))
 	}
 	return r.print(status)
 }
 
 func (r *runtime) runEmbed(args []string) error {
+	if r.cfg.Search.Embeddings.NativeIndex != "" {
+		return errors.New("configured native vector index is maintained by the Discrawl historical producer")
+	}
 	fs := flag.NewFlagSet("embed", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	limit := fs.Int("limit", store.DefaultEmbedLimit(), "")
@@ -559,16 +577,13 @@ func (r *runtime) runEmbed(args []string) error {
 		return configErr(err)
 	}
 	opts := store.EmbeddingDrainOptions{
-		Provider:         r.cfg.Search.Embeddings.Provider,
-		Model:            r.cfg.Search.Embeddings.Model,
-		InputVersion:     store.EmbeddingInputVersion,
-		Dimensions:       r.cfg.Search.Embeddings.Dimensions,
-		ReconcileArchive: r.cfg.Search.Embeddings.ReconcileArchive,
-		ScopePolicy:      r.embeddingCollectionPolicy(),
-		Limit:            *limit,
-		BatchSize:        *batchSize,
-		MaxInputChars:    r.cfg.Search.Embeddings.MaxInputChars,
-		Now:              r.now,
+		Provider:      r.cfg.Search.Embeddings.Provider,
+		Model:         r.cfg.Search.Embeddings.Model,
+		InputVersion:  store.EmbeddingInputVersion,
+		Limit:         *limit,
+		BatchSize:     *batchSize,
+		MaxInputChars: r.cfg.Search.Embeddings.MaxInputChars,
+		Now:           r.now,
 	}
 	requeued := 0
 	if *rebuild {

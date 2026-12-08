@@ -28,7 +28,7 @@ const (
 	// ChangeFeedLatestContractVersion is the newest contract this binary
 	// serves. Contract 2 adds the content tables and entity_metrics with the
 	// same entry semantics; see docs/guides/change-feed.md.
-	ChangeFeedLatestContractVersion = 3
+	ChangeFeedLatestContractVersion = 2
 	// ChangeFeedRetention bounds change_log growth. Entries younger than this
 	// are never compacted; a reader whose cursor falls below the compaction
 	// floor must reconcile once.
@@ -69,14 +69,12 @@ var changeFeedV2Tables = []string{
 	"mention_event_id_map",
 }
 
-var changeFeedV2 = append(slices.Clone(changeFeedV1Tables), changeFeedV2Tables...)
-var changeFeedTables = append(slices.Clone(changeFeedV2), "message_embeddings")
+var changeFeedTables = append(slices.Clone(changeFeedV1Tables), changeFeedV2Tables...)
 
 // changeFeedContracts lists every contract this binary serves and its tables.
 var changeFeedContracts = map[int][]string{
 	1: changeFeedV1Tables,
-	2: changeFeedV2,
-	3: changeFeedTables,
+	2: changeFeedTables,
 }
 
 // ChangeFeedTables returns the tables covered by the change feed (all
@@ -86,9 +84,6 @@ func ChangeFeedTables() []string {
 }
 
 func changeFeedTableContract(table string) int {
-	if table == "message_embeddings" {
-		return 3
-	}
 	if slices.Contains(changeFeedV1Tables, table) {
 		return 1
 	}

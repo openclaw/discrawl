@@ -165,7 +165,7 @@ func (s *Store) RepairMessageTextBatch(ctx context.Context, policy string, limit
 		if err = archiveMessageEmbeddings(ctx, tx, m.ID, c.record.NormalizedContent); err != nil {
 			return p, err
 		}
-		if err = rebindCurrentEmbeddings(ctx, tx, m.ID, m.NormalizedContent); err != nil {
+		if err = qtx.DeleteMessageEmbeddingsByMessage(ctx, m.ID); err != nil {
 			return p, err
 		}
 		if embeddings {

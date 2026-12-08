@@ -316,9 +316,6 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.ensureMemberFTSRowIDs(ctx); err != nil {
 		return err
 	}
-	if err := s.ensureEmbeddingBindings(ctx); err != nil {
-		return err
-	}
 	if err := s.ensureEmbeddingSearchIndexes(ctx); err != nil {
 		return err
 	}
