@@ -49,7 +49,7 @@ func scanAndImport(ctx context.Context, st *store.Store, opts Options, state sca
 		return stats, ignoreCacheFileError(err)
 	}
 	defer func() { _ = rootFS.Close() }()
-	contextFiles, cacheFiles, err := discoverCandidates(ctx, root, rootFS, opts, state, &stats)
+	contextFiles, cacheFiles, hintFiles, err := discoverCandidates(ctx, root, rootFS, opts, state, &stats)
 	if err != nil {
 		stats.FinishedAt = now().UTC()
 		return stats, err
@@ -66,7 +66,8 @@ func scanAndImport(ctx context.Context, st *store.Store, opts Options, state sca
 		stats.FinishedAt = now().UTC()
 		return stats, err
 	}
-	if err := collectCacheRouteHints(ctx, rootFS, cacheFiles, run.base); err != nil {
+	routeHintFiles := append(append(make([]fileCandidate, 0, len(cacheFiles)+len(hintFiles)), cacheFiles...), hintFiles...)
+	if err := collectCacheRouteHints(ctx, rootFS, routeHintFiles, run.base); err != nil {
 		stats.FinishedAt = now().UTC()
 		return stats, err
 	}
@@ -193,9 +194,12 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 	return stats, snap, totals, nil
 }
 
-func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts Options, state scanState, stats *Stats) ([]fileCandidate, []fileCandidate, error) {
+func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts Options, state scanState, stats *Stats) ([]fileCandidate, []fileCandidate, []fileCandidate, error) {
 	var contextFiles []fileCandidate
 	var cacheFiles []fileCandidate
+	// hintFiles are completed cache files whose route hints still classify
+	// messages in other files, such as a group DM icon cached before its pages.
+	var hintFiles []fileCandidate
 	maxBytes := opts.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxFileBytes
@@ -246,6 +250,9 @@ func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts 
 				state.current[relKey] = previous
 				if isImportedFingerprint(previous) {
 					stats.FilesUnchanged++
+					if ok, err := cacheFileHasChannelIconHint(rootFS, relPath); err == nil && ok {
+						hintFiles = append(hintFiles, candidate)
+					}
 					return nil
 				}
 				if previous.PendingIDs != "" {
@@ -277,7 +284,7 @@ func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts 
 		contextFiles = append(contextFiles, candidate)
 		return nil
 	})
-	return contextFiles, cacheFiles, err
+	return contextFiles, cacheFiles, hintFiles, err
 }
 
 // scannedFiles associates each message with every successfully read candidate
@@ -388,6 +395,14 @@ func cacheFileHasRouteHint(rootFS *os.Root, relPath string) (bool, error) {
 		return false, err
 	}
 	return channelRouteRE.Match(data) || apiMessagesRouteRE.Match(data) || channelIconRouteRE.Match(data), nil
+}
+
+func cacheFileHasChannelIconHint(rootFS *os.Root, relPath string) (bool, error) {
+	data, err := readFilePrefix(rootFS, relPath)
+	if err != nil {
+		return false, err
+	}
+	return channelIconRouteRE.Match(data), nil
 }
 
 func readFilePrefix(rootFS *os.Root, relPath string) ([]byte, error) {
