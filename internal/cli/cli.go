@@ -435,6 +435,12 @@ func (r *runtime) dispatch(rest []string) error {
 		}
 		return r.withLocalStoreRead(autoShareUpdate, func() error { return r.runAttachments(rest[1:]) })
 	case "embed":
+		if len(rest) == 2 && rest[1] == "scope-policy" {
+			return r.withConfig(func() error { _, err := fmt.Fprintln(r.stdout, r.embeddingCollectionPolicy()); return err })
+		}
+		if len(rest) == 2 && rest[1] == "history-batch" {
+			return r.withConfig(func() error { return r.runHistoryEmbeddingBatch(os.Stdin) })
+		}
 		return r.withLocalStoreLocked(true, func() error { return r.runEmbed(rest[1:]) })
 	case "sql":
 		if hasHelpArg(rest[1:]) {

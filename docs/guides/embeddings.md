@@ -51,6 +51,14 @@ The worker matches the channel’s stored decision to the active configured coll
 
 Native current vectors and their verifiable input bindings are available through [change feed contract 3](change-feed.md). A message content edit or erasure withdraws the previous current result in the same writer transaction. A change of channel permissions must also be enforced by each downstream reader.
 
+## Historical message vectors
+
+The native historical producer lives in `scripts/embedding-history.py`. It opens the active archive read-only, verifies the running collector’s configured collection-policy identity and prepares private input batches through `discrawl embed history-batch`. The source-owned subprocess receives message text through stdin. Its model and output are fixed to the ClawRouter large 3,072-dimensional route. A durable SQLite sidecar stores original input hashes, vector digests and independent references for archived vectors and message events.
+
+Message events use `event_authored_content_v1` only when their original payload supplies the message and channel identity and nonempty authored content. Delete records, missing text and unbound events carry an explicit gap. Archived vector revisions use their original normalized message and native composite key. Every eligible historical record must still belong to its live, permitted native parent, guild and channel. A binding in the sidecar describes source collection admission. Reader/public visibility must be checked separately against the original record, current parent and reader’s authorized channel scope.
+
+The producer keeps deduplicated values per basis/input and a monotonically increasing binding/value change ledger. The source cursor, generation witnesses and historical scans advance in bounded pages. A replaced source file has a distinct identity. A snapshot replacement or a lost journal interval requires revalidation, and owner/channel changes schedule admission checks for existing bindings. Consumers must compare `record_sha256`, source and input hashes and the actual vector bytes, then intersect the original native record with its current authorizations. Ordinary `message_events` are append-only apart from source replacement or owner erasure. `--warm-current` stages compatible current inputs while the existing native corpus is being migrated.
+
 ## Credentials
 
 By default, credentials come from `api_key_env`; no OS keyring is queried.
