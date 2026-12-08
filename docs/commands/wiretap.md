@@ -34,7 +34,7 @@ discrawl wiretap --watch-every 10s --stats --json
 - stores proven DMs under the synthetic guild id `@me`
 - `@me` rows stay local-only: never exported to `publish` / Git snapshot import / embedding snapshots
 - preserves existing local `@me` rows when importing a Git snapshot
-- drops message payloads whose channel cannot be classified from cached channel metadata or Discord route URLs; dropped rows are counted as `skipped_messages`
+- drops message payloads whose channel cannot be classified from cached channel metadata, Discord route URLs, or cached group DM icon URLs; dropped rows are counted as `skipped_messages`
 - retries unresolved payloads when channel metadata becomes available, including JSON inputs and `--full-cache`; older file checkpoints are rechecked once after upgrade
 - in `--full-cache`, only files containing unresolved messages remain retryable; unchanged completed files keep their checkpoints
 - unchanged partial files do not append duplicate observation receipts; late message resolution updates coverage, and interrupted checkpoint publication preserves unresolved counts

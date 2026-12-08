@@ -26,6 +26,8 @@ const (
 var (
 	channelRouteRE     = regexp.MustCompile(`/channels/(@me|[0-9]{12,24})/([0-9]{12,24})`)
 	apiMessagesRouteRE = regexp.MustCompile(`/api/v[0-9]+/channels/[0-9]{12,24}/messages`)
+	// Only group DMs carry channel icons, so a cached channel-icon URL proves @me.
+	channelIconRouteRE = regexp.MustCompile(`/channel-icons/([0-9]{12,24})/`)
 )
 
 type Options struct {

@@ -53,6 +53,12 @@ func collectChannelRoutes(snap snapshot, data []byte) {
 		}
 		collectChannelRoute(snap, channelID, guildID)
 	}
+	for _, match := range channelIconRouteRE.FindAllSubmatch(data, -1) {
+		if len(match) != 2 {
+			continue
+		}
+		collectChannelRoute(snap, string(match[1]), DirectMessageGuildID)
+	}
 }
 
 func collectSelectedDirectMessageRoutes(snap snapshot, raw map[string]any) {
