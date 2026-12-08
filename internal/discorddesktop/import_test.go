@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -399,34 +400,38 @@ func TestImportClassifiesGroupDMMessagesFromCachedChannelIcon(t *testing.T) {
 }
 
 func TestImportClassifiesGroupDMMessagesFromPreviouslyImportedChannelIcon(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "Cache", "Cache_Data")
-	require.NoError(t, os.MkdirAll(cachePath, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(cachePath, "icon_0"), []byte("1/0/https://cdn.discordapp.com/channel-icons/111111111111111141/0123456789abcdef0123456789abcdef.png?size=32\n\x89PNG"), 0o600))
+	for _, fullCache := range []bool{false, true} {
+		t.Run(fmt.Sprintf("full_cache=%t", fullCache), func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			cachePath := filepath.Join(dir, "Cache", "Cache_Data")
+			require.NoError(t, os.MkdirAll(cachePath, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(cachePath, "icon_0"), []byte("1/0/https://cdn.discordapp.com/channel-icons/111111111111111141/0123456789abcdef0123456789abcdef.png?size=32\n\x89PNG"), 0o600))
 
-	dbPath := filepath.Join(dir, "discrawl.db")
-	st, err := store.Open(ctx, dbPath)
-	require.NoError(t, err)
-	defer func() { _ = st.Close() }()
+			dbPath := filepath.Join(dir, "discrawl.db")
+			st, err := store.Open(ctx, dbPath)
+			require.NoError(t, err)
+			defer func() { _ = st.Close() }()
 
-	first, err := Import(ctx, st, Options{Path: dir, FullCache: true})
-	require.NoError(t, err)
-	require.Zero(t, first.Messages)
+			first, err := Import(ctx, st, Options{Path: dir, FullCache: true})
+			require.NoError(t, err)
+			require.Zero(t, first.Messages)
 
-	require.NoError(t, os.WriteFile(filepath.Join(cachePath, "group_0"), []byte(`https://discord.com/api/v9/channels/111111111111111141/messages?limit=50
+			require.NoError(t, os.WriteFile(filepath.Join(cachePath, "group_0"), []byte(`https://discord.com/api/v9/channels/111111111111111141/messages?limit=50
 [{"id":"333333333333333351","channel_id":"111111111111111141","content":"later group page","timestamp":"2026-12-07T19:20:43Z","author":{"id":"222222222222222241","username":"alice"}}]`), 0o600))
 
-	second, err := Import(ctx, st, Options{Path: dir})
-	require.NoError(t, err)
-	require.Equal(t, 1, second.FilesUnchanged)
-	require.Equal(t, 1, second.DMMessages)
-	require.Zero(t, second.SkippedMessages)
+			second, err := Import(ctx, st, Options{Path: dir, FullCache: fullCache})
+			require.NoError(t, err)
+			require.Equal(t, 1, second.FilesUnchanged)
+			require.Equal(t, 1, second.DMMessages)
+			require.Zero(t, second.SkippedMessages)
 
-	results, err := st.SearchMessages(ctx, store.SearchOptions{Query: "later group page", Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.Equal(t, DirectMessageGuildID, results[0].GuildID)
+			results, err := st.SearchMessages(ctx, store.SearchOptions{Query: "later group page", Limit: 10})
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			require.Equal(t, DirectMessageGuildID, results[0].GuildID)
+		})
+	}
 }
 
 func TestImportClassifiesGzipCacheMessagesFromRendererRoutes(t *testing.T) {

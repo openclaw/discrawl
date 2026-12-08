@@ -155,6 +155,10 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 		if previous, ok := state.previous[relKey]; ok && sameFileFingerprint(previous, fingerprint) && isImportedFingerprint(previous) {
 			state.current[relKey] = previous
 			stats.FilesUnchanged++
+			// Completed icon files still prove group DM routes for pending pages.
+			if prefix, err := readFilePrefix(rootFS, relPath); err == nil && channelIconRouteRE.Match(prefix) {
+				collectChannelRoutes(snap, bytes.ToValidUTF8(prefix, nil))
+			}
 			return nil
 		}
 		state.current[relKey] = skippedFingerprint(fingerprint)
