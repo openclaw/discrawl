@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.23.0 - 2026-12-09
+
+**Highlights:** Add token-free change-feed maintenance, expose retained forum tags, and recover more private-thread and group DM history.
 
 - Add token-free change-feed maintenance with read-only preview counts and the existing seven-day cursor window; retain receipt history. Thanks @Azd325.
 
-- Import cached group DM messages instead of skipping them: a cached group DM icon URL now proves the channel belongs to direct messages.
-- Discover joined private archived threads without Manage Threads, page them by thread ID, and recheck permissions before selecting the archive endpoint. Thanks @saariuslystoned.
 - Show archived forum and media post tags in channel list/show JSON, resolving current names and retaining unknown IDs. Thanks @saariuslystoned.
+- Discover joined private archived threads without Manage Threads, page them by thread ID, and recheck permissions before selecting the archive endpoint. Thanks @saariuslystoned.
+- Import cached group DM messages instead of skipping them: a cached group DM icon URL now proves the channel belongs to direct messages.
 - Update SQLite to 1.64.0, crawlkit to 0.19.0, the optional Chinese tokenizer to gse 1.3.3, and setup-node to 7.2.0.
 
 ## 0.22.0 - 2026-12-05
