@@ -41,10 +41,14 @@ func TestMaintenanceCompactsWithoutConfiguration(t *testing.T) {
 
 func TestMaintenanceRejectsInvalidInput(t *testing.T) {
 	for _, args := range [][]string{
-		{"wrong"}, {"compact-feed"}, {"compact-feed", "--db", "relative.db"},
+		{"wrong"},
+		{"compact-feed"},
+		{"compact-feed", "--db", "relative.db"},
 		{"compact-feed", "--db", filepath.Join(t.TempDir(), "missing.db"), "--apply"},
-		{"compact-feed", "--db", t.TempDir()}, {"compact-feed", "--timeout", "0s"},
-		{"compact-feed", "extra"}, {"compact-feed", "--unknown"},
+		{"compact-feed", "--db", t.TempDir()},
+		{"compact-feed", "--timeout", "0s"},
+		{"compact-feed", "extra"},
+		{"compact-feed", "--unknown"},
 	} {
 		require.Error(t, Run(t.Context(), append([]string{"maintenance"}, args...), &bytes.Buffer{}, &bytes.Buffer{}))
 	}
