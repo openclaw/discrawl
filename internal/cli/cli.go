@@ -95,6 +95,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 		// archive services, resolve credentials, or run archive update checks.
 		return headlinemetrics.Run(ctx, rest[1:], "discrawl", headlinemetrics.CollectDiscord, os.Stdin, stdout, stderr)
 	}
+	if rest[0] == "maintenance" {
+		return runMaintenance(ctx, rest[1:], stdout)
+	}
 	if rest[0] == "acquire" {
 		return runAcquire(ctx, rest[1:], stdout)
 	}
@@ -149,6 +152,7 @@ type discrawlCommandSpec struct {
 }
 
 var discrawlCommandSpecs = []discrawlCommandSpec{
+	{name: "maintenance", description: "Preview or compact the local change feed."},
 	{name: "metadata", description: "Print archive snapshot metadata."},
 	{name: "check-update", description: "Check GitHub Releases for a newer Discrawl build."},
 	{name: "version", description: "Print the Discrawl version."},
