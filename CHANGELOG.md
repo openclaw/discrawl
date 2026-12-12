@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.23.0 - 2026-12-09
 
 **Highlights:** Add token-free change-feed maintenance, expose retained forum tags, and recover more private-thread and group DM history.
