@@ -2,7 +2,7 @@ module github.com/openclaw/discrawl/tools/discrawl-zh
 
 go 1.26
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require github.com/go-ego/gse v1.3.3
 
