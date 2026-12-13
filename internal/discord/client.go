@@ -148,6 +148,19 @@ func (c *Client) GuildThreadsActive(ctx context.Context, guildID string) ([]*dis
 }
 
 func (c *Client) ThreadsArchived(ctx context.Context, channelID string, private bool, after time.Time) ([]*discordgo.Channel, error) {
+	if private {
+		permissions, err := c.archivePermissions(ctx, channelID)
+		if err != nil {
+			return nil, err
+		}
+		required := int64(discordgo.PermissionViewChannel | discordgo.PermissionReadMessageHistory)
+		if permissions&required != required {
+			return nil, errors.New("private archived threads require View Channel and Read Message History")
+		}
+		if permissions&(discordgo.PermissionManageThreads|discordgo.PermissionAdministrator) == 0 {
+			return c.joinedPrivateArchives(ctx, channelID)
+		}
+	}
 	var out []*discordgo.Channel
 	var before *time.Time
 	for {

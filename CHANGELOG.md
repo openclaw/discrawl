@@ -2,28 +2,50 @@
 
 ## Unreleased
 
-- Update crawlkit to v0.18.0 and refresh compatible Go dependencies and analyzers while retaining the Go 1.27.0 minimum and Go 1.27.4 toolchain.
+- Fix reachable HTTP and JSON vulnerabilities with Go 1.27.5 and x/net 0.64.0; retain the Go 1.27.0 minimum, WebSocket security pin, and SQLite compatibility versions.
+- Refresh compatible terminal, provider SDK, JSON, telemetry, and system dependencies.
 
-- Read PostgreSQL API message rows in cloud listing and search instead of
-  incorrectly displaying an empty archive for columnar responses.
+## 0.23.0 - 2026-12-09
 
-- Add inactive five-minute PostgreSQL acquisition service templates with separate
-  publisher/bot credentials, API-owned progress and no SQLite fallback.
+**Highlights:** Add token-free change-feed maintenance, expose retained forum tags, and recover more private-thread and group DM history.
 
-- Reject local-only commands in cloud mode before opening SQLite or updating
-  Git shares. Cloud `doctor` now checks the remote archive.
+- Add token-free change-feed maintenance with read-only preview counts and the existing seven-day cursor window; retain receipt history. Thanks @Azd325.
 
-- Add `delivery prepare-retained` for immutable, file-hash-bound snapshots of
-  explicitly selected guilds from older archives without a native journal.
-  Preserve full current rows without exporting unrelated DMs or inventing freshness.
+- Show archived forum and media post tags in channel list/show JSON, resolving current names and retaining unknown IDs. Thanks @saariuslystoned.
+- Discover joined private archived threads without Manage Threads, page them by thread ID, and recheck permissions before selecting the archive endpoint. Thanks @saariuslystoned.
+- Import cached group DM messages instead of skipping them: a cached group DM icon URL now proves the channel belongs to direct messages.
+- Update SQLite to 1.64.0, crawlkit to 0.19.0, the optional Chinese tokenizer to gse 1.3.3, and setup-node to 7.2.0.
+
+## 0.22.0 - 2026-12-05
+
+**Highlights:** Add resumable PostgreSQL acquisition and scoped retained snapshots, fix repeated Desktop cache receipts, and address vulnerable WebSocket masking randomness.
 
 - Add `acquire` for bounded Discord message-creation windows with PostgreSQL API
   checkpoints, restart recovery and retained message enrichment. It opens no
   local archive or outbox; old-message edits still require a refresh owner.
 
+- Add `delivery prepare-retained` for immutable, file-hash-bound snapshots of
+  explicitly selected guilds from older archives without a native journal.
+  Preserve full current rows without exporting unrelated DMs or inventing freshness.
+
+- Stop unchanged Discord Desktop cache scans from appending duplicate receipts; preserve pending-message retries and recover accurate coverage after interrupted imports. Thanks @TheAngryPit.
+
+- Fix vulnerable WebSocket masking randomness (GO-2026-6278), update SQLite and the Japanese IPA dictionary, and refresh CodeQL and TruffleHog action pins.
+
+- Read PostgreSQL API message rows in cloud listing and search instead of
+  incorrectly displaying an empty archive for columnar responses.
+
+- Reject local-only commands in cloud mode before opening SQLite or updating
+  Git shares. Cloud `doctor` now checks the remote archive.
+
+- Add inactive five-minute PostgreSQL acquisition service templates with separate
+  publisher/bot credentials, API-owned progress and no SQLite fallback.
+
 - Add an inactive selected-history service and two-hour timer using the report
   owner's fixed channel manifest, UTC-yesterday window and native completion
   receipts without changing GitHub Actions acquisition or delivery.
+
+- Update crawlkit to v0.18.0 and refresh compatible Go dependencies and analyzers while retaining the Go 1.27.0 minimum and Go 1.27.4 toolchain.
 
 ## 0.21.0 - 2026-11-15
 

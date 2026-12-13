@@ -9,7 +9,7 @@
 - stores classifiable cache messages in the same `guilds`, `channels`, and `messages` tables used by bot sync
 - stores proven DMs under the synthetic guild id `@me`
 - preserves existing local `@me` guilds, channels, messages, and attachments when importing a Git snapshot, so a shared guild mirror refresh does not wipe local wiretap DM search
-- drops message payloads whose channel cannot be classified from cached channel metadata or Discord route URLs; dropped rows are counted as `skipped_messages`
+- drops message payloads whose channel cannot be classified from cached channel metadata, Discord route URLs, or cached group DM icon URLs; dropped rows are counted as `skipped_messages`
 - imports what Discord Desktop has cached locally - not complete live DM history
 
 ## What it does not do

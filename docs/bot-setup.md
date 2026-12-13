@@ -16,6 +16,8 @@ Discrawl needs a real Discord bot token to run `sync` or `tail`. Not a user toke
 
 Without those intents/permissions, `sync`, `tail`, member snapshots, and message content archiving will be partial or fail outright.
 
+Private archived-thread discovery checks the bot's current channel permissions. With **Manage Threads**, it lists all private archives visible to moderators. Without that permission, it lists only private archived threads the bot has joined. Unjoined private threads remain inaccessible. Joined archives are scanned on every discovery pass so older threads joined or archived later are not missed.
+
 ## Provide the token
 
 ### Environment variable

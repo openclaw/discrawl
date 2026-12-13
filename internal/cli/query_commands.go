@@ -365,6 +365,9 @@ func (r *runtime) runChannels(args []string) error {
 		if err != nil {
 			return err
 		}
+		if err := r.store.AttachChannelTags(r.ctx, rows); err != nil {
+			return err
+		}
 		return r.print(rows)
 	case "show":
 		if len(args) < 2 {
@@ -372,6 +375,9 @@ func (r *runtime) runChannels(args []string) error {
 		}
 		rows, err := r.store.Channels(r.ctx, "")
 		if err != nil {
+			return err
+		}
+		if err := r.store.AttachChannelTags(r.ctx, rows); err != nil {
 			return err
 		}
 		filtered := make([]store.ChannelRow, 0, 1)

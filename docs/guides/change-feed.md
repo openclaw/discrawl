@@ -120,15 +120,38 @@ writes are recorded like any other writer.
 
 ## Retention and compaction
 
-`discrawl tail` compacts hourly. Compaction removes only a `seq` prefix of
+`discrawl tail` compacts hourly. Desktop-only archives can preview and apply the
+same policy without a bot token or collector configuration:
+
+```sh
+discrawl maintenance compact-feed --db /absolute/path/discrawl.db
+discrawl maintenance compact-feed --db /absolute/path/discrawl.db --apply
+```
+
+The first command opens read-only and reports eligible entries as JSON; `--apply`
+reports entries actually compacted. Both default to a five-minute deadline
+(`--timeout` overrides it). Preview and apply use separate snapshots, so counts
+can change if writers run between them. Apply opens the archive normally,
+including schema migrations, and commits bounded batches; a timeout may leave
+reported progress committed. Schedule the apply command explicitly for archives
+that do not run `tail`.
+
+This command retains observations, evidence and check-history receipts. It does
+not run `VACUUM`. Take a consistent SQLite backup before separate maintenance;
+compaction makes pages reusable but does not shrink the file. To reclaim disk
+space, stop archive writers/readers, retain the backup, and run SQLite `VACUUM`
+with enough free space for a rebuilt database. Receipt retention remains a
+separate opt-in policy.
+
+Compaction Compaction removes only a `seq` prefix of
 entries whose `recorded_at_ms` is older than 7 days, stops at the first entry
 inside the window (so a wall-clock step never removes newer entries), and
 records the new `compacted_through` in the same transaction. Entries above
 `compacted_through` are never deleted. A reader whose cursor is below
 `compacted_through` must reconcile once; that is the only way compaction
 affects a reader. `AUTOINCREMENT` keeps sequences unique even after the whole
-log has been compacted. Other commands do not compact; growth then pauses at
-whatever the archive accumulates until the next tail run.
+log has been compacted. No other commands compact automatically; archives without `tail` need explicit
+maintenance.
 
 `discrawl status --json` reports `change_feed` with the contract version, head,
 compaction floor and each table's generation.

@@ -53,6 +53,12 @@ func collectChannelRoutes(snap snapshot, data []byte) {
 		}
 		collectChannelRoute(snap, channelID, guildID)
 	}
+	for _, match := range channelIconRouteRE.FindAllSubmatch(data, -1) {
+		if len(match) != 2 {
+			continue
+		}
+		collectChannelRoute(snap, string(match[1]), DirectMessageGuildID)
+	}
 }
 
 func collectSelectedDirectMessageRoutes(snap snapshot, raw map[string]any) {
@@ -196,10 +202,11 @@ func parseMessage(raw map[string]any, fallbackTime time.Time, channels map[strin
 		EventType:   "wiretap",
 		PayloadJSON: messageRawJSON(raw, id, guildID, channelID, authorID),
 		Options: store.WriteOptions{
-			AppendEvent:      true,
-			EnqueueEmbedding: false,
-			PreserveNewer:    true,
-			DeduplicateEvent: true,
+			AppendEvent:            true,
+			EnqueueEmbedding:       false,
+			PreserveNewer:          true,
+			DeduplicateEvent:       true,
+			DeduplicateObservation: true,
 		},
 		Attachments: attachments,
 		Mentions:    mentions,

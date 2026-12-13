@@ -114,6 +114,8 @@ func printCommandUsage(w io.Writer, args []string) error {
 }
 
 var commandUsage = map[string]string{
+	"maintenance":               maintenanceUsage,
+	"maintenance compact-feed":  maintenanceUsage,
 	"acquire":                   acquireUsage,
 	"delivery":                  deliveryUsage,
 	"delivery prepare-seed":     deliveryUsage,

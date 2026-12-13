@@ -594,6 +594,35 @@ func quoteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
+// CountCompactableChangeFeed previews the fixed retention policy in one read
+// snapshot, without advancing the cursor floor or opening the archive for writes.
+func (s *Store) CountCompactableChangeFeed(ctx context.Context, now time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer rollback(tx)
+	var floor int64
+	if err := tx.QueryRowContext(ctx, `select compacted_through from change_feed_meta where singleton=1`).Scan(&floor); err != nil {
+		return 0, err
+	}
+	var total int64
+	for {
+		through, seen, stopped, err := compactableChangePrefix(ctx, tx, floor, now.Add(-ChangeFeedRetention).UnixMilli())
+		if err != nil {
+			return 0, err
+		}
+		if stopped {
+			seen-- // The first retained entry is not part of the compactable prefix.
+		}
+		total += int64(seen)
+		if stopped || seen < changeFeedCompactionBatch {
+			return total, nil
+		}
+		floor = through
+	}
+}
+
 // CompactChangeFeed deletes the oldest entries recorded before now-retention,
 // in sequence order and in bounded transactions. It only ever removes a
 // sequence prefix and records the new floor in the same transaction; it stops
