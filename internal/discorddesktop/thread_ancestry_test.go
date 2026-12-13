@@ -445,3 +445,356 @@ func TestImportBackfillsMissingThreadParentWithoutClobberingBotSync(t *testing.T
 	require.Equal(t, "1554737166196678999", byID["1581300000000000002"].ParentID)
 	require.Equal(t, "1554737166196678999", byID["1581300000000000002"].ThreadParentID)
 }
+
+func TestImportHintsDoNotOverwriteExplicitThreadMetadata(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+
+	writeSimpleCacheEntry(
+		t,
+		dir,
+		"ff000001_0",
+		"https://discord.com/api/v9/channels/1554737166196678656/messages?limit=28",
+		`[
+			{
+				"id":"1581400000000000001",
+				"channel_id":"1554737166196678656",
+				"guild_id":"1512354544628011068",
+				"type":0,
+				"content":"starter for private thread",
+				"timestamp":"2026-12-12T06:00:00Z",
+				"author":{"id":"1023754109045702747","username":"alice"},
+				"thread":{
+					"id":"1581400000000000001",
+					"type":12,
+					"guild_id":"1512354544628011068",
+					"name":"renamed-private-thread"
+				}
+			},
+			{
+				"id":"1581400000000000002",
+				"channel_id":"1554737166196678656",
+				"guild_id":"1512354544628011068",
+				"type":18,
+				"content":"original-creation-name",
+				"timestamp":"2026-12-12T06:00:01Z",
+				"author":{"id":"1023754109045702747","username":"alice"},
+				"message_reference":{
+					"type":0,
+					"channel_id":"1581400000000000001",
+					"guild_id":"1512354544628011068"
+				}
+			},
+			{
+				"id":"1581400000000000003",
+				"channel_id":"1554737166196678656",
+				"guild_id":"1512354544628011068",
+				"type":0,
+				"content":"starter for announcement thread",
+				"timestamp":"2026-12-12T06:01:00Z",
+				"author":{"id":"1023754109045702747","username":"alice"},
+				"thread":{
+					"id":"1581400000000000003",
+					"type":10,
+					"guild_id":"1512354544628011068",
+					"name":"announcement-thread"
+				}
+			}
+		]`,
+	)
+
+	st, err := store.Open(ctx, filepath.Join(dir, "discrawl.db"))
+	require.NoError(t, err)
+	defer func() { _ = st.Close() }()
+
+	_, err = Import(ctx, st, Options{Path: dir, Now: func() time.Time { return now }})
+	require.NoError(t, err)
+
+	channels, err := st.Channels(ctx, "1512354544628011068")
+	require.NoError(t, err)
+	byID := map[string]store.ChannelRow{}
+	for _, ch := range channels {
+		byID[ch.ID] = ch
+	}
+
+	priv := byID["1581400000000000001"]
+	require.Equal(t, "thread_private", priv.Kind)
+	require.Equal(t, "renamed-private-thread", priv.Name)
+	require.True(t, priv.IsPrivateThread)
+	require.Equal(t, "1554737166196678656", priv.ParentID)
+	require.Equal(t, "1554737166196678656", priv.ThreadParentID)
+
+	ann := byID["1581400000000000003"]
+	require.Equal(t, "thread_announcement", ann.Kind)
+	require.Equal(t, "announcement-thread", ann.Name)
+	require.Equal(t, "1554737166196678656", ann.ParentID)
+	require.Equal(t, "1554737166196678656", ann.ThreadParentID)
+}
+
+func TestImportResolvesGuildlessThreadMetadataRegardlessOfFileOrder(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+
+	t.Run("same run reverse order", func(t *testing.T) {
+		dir := t.TempDir()
+		writeSimpleCacheEntry(
+			t,
+			dir,
+			"00000001_0",
+			"https://discord.com/api/v9/channels/1581500000000000001",
+			`{
+				"id":"1581500000000000001",
+				"type":12,
+				"parent_id":"1554737166196678656",
+				"name":"guildless-thread-first"
+			}`,
+		)
+		writeSimpleCacheEntry(
+			t,
+			dir,
+			"zzzzzzzz_0",
+			"https://discord.com/api/v9/channels/1554737166196678656",
+			`{
+				"id":"1554737166196678656",
+				"type":0,
+				"guild_id":"1512354544628011068",
+				"name":"parent-channel-later"
+			}`,
+		)
+
+		st, err := store.Open(ctx, filepath.Join(dir, "discrawl.db"))
+		require.NoError(t, err)
+		defer func() { _ = st.Close() }()
+
+		_, err = Import(ctx, st, Options{Path: dir, Now: func() time.Time { return now }})
+		require.NoError(t, err)
+
+		channels, err := st.Channels(ctx, "1512354544628011068")
+		require.NoError(t, err)
+		byID := map[string]store.ChannelRow{}
+		for _, ch := range channels {
+			byID[ch.ID] = ch
+		}
+
+		thread, ok := byID["1581500000000000001"]
+		require.True(t, ok)
+		require.Equal(t, "thread_private", thread.Kind)
+		require.Equal(t, "guildless-thread-first", thread.Name)
+		require.Equal(t, "1554737166196678656", thread.ParentID)
+		require.Equal(t, "1554737166196678656", thread.ThreadParentID)
+	})
+
+	t.Run("across separate imports when parent arrives later", func(t *testing.T) {
+		dir := t.TempDir()
+		writeSimpleCacheEntry(
+			t,
+			dir,
+			"00000001_0",
+			"https://discord.com/api/v9/channels/1581500000000000002",
+			`{
+				"id":"1581500000000000002",
+				"type":11,
+				"parent_id":"1554737166196678656",
+				"name":"arrives-before-parent-run"
+			}`,
+		)
+
+		st, err := store.Open(ctx, filepath.Join(dir, "discrawl.db"))
+		require.NoError(t, err)
+		defer func() { _ = st.Close() }()
+
+		_, err = Import(ctx, st, Options{Path: dir, Now: func() time.Time { return now }})
+		require.NoError(t, err)
+
+		writeSimpleCacheEntry(
+			t,
+			dir,
+			"00000002_0",
+			"https://discord.com/api/v9/channels/1554737166196678656",
+			`{
+				"id":"1554737166196678656",
+				"type":0,
+				"guild_id":"1512354544628011068",
+				"name":"parent-arrives-run-2"
+			}`,
+		)
+
+		_, err = Import(ctx, st, Options{Path: dir, Now: func() time.Time { return now.Add(time.Minute) }})
+		require.NoError(t, err)
+
+		channels, err := st.Channels(ctx, "1512354544628011068")
+		require.NoError(t, err)
+		byID := map[string]store.ChannelRow{}
+		for _, ch := range channels {
+			byID[ch.ID] = ch
+		}
+
+		thread, ok := byID["1581500000000000002"]
+		require.True(t, ok)
+		require.Equal(t, "thread_public", thread.Kind)
+		require.Equal(t, "arrives-before-parent-run", thread.Name)
+		require.Equal(t, "1554737166196678656", thread.ParentID)
+		require.Equal(t, "1554737166196678656", thread.ThreadParentID)
+	})
+}
+
+func TestImportKeepsPartialStoredThreadAncestryConsistent(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+
+	st, err := store.Open(ctx, filepath.Join(dir, "discrawl.db"))
+	require.NoError(t, err)
+	defer func() { _ = st.Close() }()
+
+	require.NoError(t, st.UpsertChannel(ctx, store.ChannelRecord{
+		ID:       "1581600000000000001",
+		GuildID:  "1512354544628011068",
+		ParentID: "1554737166196678999",
+		Kind:     "thread_public",
+		Name:     "only-parent-id-set",
+		RawJSON:  `{"id":"1581600000000000001","guild_id":"1512354544628011068","parent_id":"1554737166196678999","name":"only-parent-id-set","type":11}`,
+	}))
+	require.NoError(t, st.UpsertChannel(ctx, store.ChannelRecord{
+		ID:             "1581600000000000002",
+		GuildID:        "1512354544628011068",
+		ThreadParentID: "1554737166196678998",
+		Kind:           "thread_public",
+		Name:           "only-thread-parent-id-set",
+		RawJSON:        `{"id":"1581600000000000002","guild_id":"1512354544628011068","name":"only-thread-parent-id-set","type":11}`,
+	}))
+
+	writeSimpleCacheEntry(
+		t,
+		dir,
+		"gg000001_0",
+		"https://discord.com/api/v9/channels/1554737166196678656/messages?limit=28",
+		`[
+			{
+				"id":"1581600000000000001",
+				"channel_id":"1554737166196678656",
+				"guild_id":"1512354544628011068",
+				"type":0,
+				"content":"stale cached parent",
+				"timestamp":"2026-12-12T07:00:00Z",
+				"author":{"id":"1023754109045702747","username":"alice"},
+				"thread":{
+					"id":"1581600000000000001",
+					"type":11,
+					"guild_id":"1512354544628011068",
+					"parent_id":"1554737166196678656",
+					"name":"only-parent-id-set"
+				}
+			},
+			{
+				"id":"1581600000000000002",
+				"channel_id":"1554737166196678656",
+				"guild_id":"1512354544628011068",
+				"type":0,
+				"content":"stale cached parent 2",
+				"timestamp":"2026-12-12T07:01:00Z",
+				"author":{"id":"1023754109045702747","username":"alice"},
+				"thread":{
+					"id":"1581600000000000002",
+					"type":11,
+					"guild_id":"1512354544628011068",
+					"parent_id":"1554737166196678656",
+					"name":"only-thread-parent-id-set"
+				}
+			}
+		]`,
+	)
+
+	_, err = Import(ctx, st, Options{Path: dir, Now: func() time.Time { return now }})
+	require.NoError(t, err)
+
+	channels, err := st.Channels(ctx, "1512354544628011068")
+	require.NoError(t, err)
+	byID := map[string]store.ChannelRow{}
+	for _, ch := range channels {
+		byID[ch.ID] = ch
+	}
+
+	require.Equal(t, "1554737166196678999", byID["1581600000000000001"].ParentID)
+	require.Equal(t, "1554737166196678999", byID["1581600000000000001"].ThreadParentID)
+	require.Equal(t, "1554737166196678998", byID["1581600000000000002"].ParentID)
+	require.Equal(t, "1554737166196678998", byID["1581600000000000002"].ThreadParentID)
+}
+
+func TestImportUpgradesV3CheckpointAndBackfillsUnchangedCacheEntries(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+
+	writeSimpleCacheEntry(
+		t,
+		dir,
+		"hh000001_0",
+		"https://discord.com/api/v9/channels/1554737166196678656/messages?limit=28",
+		`[{
+			"id":"1581700000000000001",
+			"channel_id":"1554737166196678656",
+			"guild_id":"1512354544628011068",
+			"type":0,
+			"content":"existing cached starter",
+			"timestamp":"2026-12-12T08:00:00Z",
+			"author":{"id":"1023754109045702747","username":"alice"},
+			"thread":{
+				"id":"1581700000000000001",
+				"type":11,
+				"guild_id":"1512354544628011068",
+				"parent_id":"1554737166196678656",
+				"name":"v023-desktop-thread"
+			}
+		}]`,
+	)
+
+	cachePath := filepath.Join(dir, "Cache", "Cache_Data", "hh000001_0")
+	info, err := os.Stat(cachePath)
+	require.NoError(t, err)
+
+	st, err := store.Open(ctx, filepath.Join(dir, "discrawl.db"))
+	require.NoError(t, err)
+	defer func() { _ = st.Close() }()
+
+	require.NoError(t, st.UpsertCachedChannel(ctx, store.ChannelRecord{
+		ID:      "1581700000000000001",
+		GuildID: "1512354544628011068",
+		Kind:    "thread_public",
+		Name:    "v023-desktop-thread",
+		RawJSON: `{"id":"1581700000000000001","guild_id":"1512354544628011068","kind":"thread_public","name":"v023-desktop-thread","source":"discord_desktop","type":11}`,
+	}))
+	require.NoError(t, st.UpsertChannel(ctx, store.ChannelRecord{
+		ID:             "1581700000000000002",
+		GuildID:        "1512354544628011068",
+		ParentID:       "1554737166196678999",
+		ThreadParentID: "1554737166196678999",
+		Kind:           "thread_public",
+		Name:           "v023-bot-thread",
+		RawJSON:        `{"id":"1581700000000000002","guild_id":"1512354544628011068","parent_id":"1554737166196678999","name":"v023-bot-thread","type":11}`,
+	}))
+	v3Index := bytesf(`{"Cache/Cache_Data/hh000001_0":{"size":%d,"mod_unix_ns":%d,"status":"imported"}}`, info.Size(), info.ModTime().UnixNano())
+	require.NoError(t, st.SetSyncState(ctx, wiretapFileIndexScopeV3, string(v3Index)))
+
+	stats, err := Import(ctx, st, Options{Path: dir, Now: func() time.Time { return now }})
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.FilesScanned)
+
+	channels, err := st.Channels(ctx, "1512354544628011068")
+	require.NoError(t, err)
+	byID := map[string]store.ChannelRow{}
+	for _, ch := range channels {
+		byID[ch.ID] = ch
+	}
+
+	require.Equal(t, "1554737166196678656", byID["1581700000000000001"].ParentID)
+	require.Equal(t, "1554737166196678656", byID["1581700000000000001"].ThreadParentID)
+	require.Equal(t, "1554737166196678999", byID["1581700000000000002"].ParentID)
+	require.Equal(t, "1554737166196678999", byID["1581700000000000002"].ThreadParentID)
+
+	second, err := Import(ctx, st, Options{Path: dir, Now: func() time.Time { return now.Add(time.Minute) }})
+	require.NoError(t, err)
+	require.Zero(t, second.FilesScanned)
+	require.Equal(t, 1, second.FilesUnchanged)
+}

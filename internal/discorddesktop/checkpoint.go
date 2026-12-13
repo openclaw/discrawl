@@ -73,7 +73,7 @@ func loadScanState(ctx context.Context, st *store.Store, opts Options) (scanStat
 // Both legacy indexes can certify unresolved files as imported. Recheck them
 // once, retaining the index so upgrade is not mistaken for first-import pruning.
 func loadLegacyFileIndex(ctx context.Context, st *store.Store) (map[string]fileFingerprint, error) {
-	for _, scope := range []string{wiretapFileIndexScopeV2, wiretapFileIndexScopeV1} {
+	for _, scope := range []string{wiretapFileIndexScopeV3, wiretapFileIndexScopeV2, wiretapFileIndexScopeV1} {
 		raw, err := st.GetSyncState(ctx, scope)
 		if err != nil {
 			return nil, err

@@ -322,18 +322,19 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 		if stored.deleted != "" {
 			return nil
 		}
-		// Cached metadata may be stale or incomplete: it never replaces
-		// stored ancestry or a known kind, and only fills missing values.
 		if stored.parent != "" {
 			channel.ParentID = stored.parent
 		}
 		if stored.kind != "" && stored.kind != "unknown" {
 			channel.Kind = stored.kind
 		}
-		// A sparse cached record cannot tell "not archived" from "unknown",
-		// so it never clears thread state or topic that a fuller source stored.
 		if stored.threadParent != "" {
 			channel.ThreadParentID = stored.threadParent
+			if stored.parent == "" {
+				channel.ParentID = stored.threadParent
+			}
+		} else if stored.parent != "" && isThreadChannelKind(channel.Kind) {
+			channel.ThreadParentID = stored.parent
 		}
 		if channel.Topic == "" {
 			channel.Topic = stored.topic
@@ -1410,6 +1411,15 @@ func nullString(v string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: v, Valid: true}
+}
+
+func isThreadChannelKind(kind string) bool {
+	switch kind {
+	case "thread_public", "thread_private", "thread_news", "thread_announcement":
+		return true
+	default:
+		return false
+	}
 }
 
 func upsertChannelParams(channel ChannelRecord, now string) storedb.UpsertChannelParams {

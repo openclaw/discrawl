@@ -20,13 +20,19 @@ func collectValue(snap snapshot, channelLookup map[string]store.ChannelRecord, v
 		collectUserLabel(snap, typed)
 		collectSelectedDirectMessageRoutes(snap, typed)
 		if channel, ok := parseChannel(typed, channelLookup, snap.routes); ok {
-			merged := mergeChannelRecord(channelLookup[channel.ID], channel)
-			merged = mergeChannelRecord(snap.channels[channel.ID], merged)
-			snap.channels[channel.ID] = merged
-			channelLookup[channel.ID] = merged
-			if merged.GuildID == DirectMessageGuildID {
-				if _, ok := snap.guilds[merged.GuildID]; !ok {
-					snap.guilds[merged.GuildID] = syntheticGuild(merged.GuildID, guildName(merged.GuildID))
+			if channel.GuildID == "" {
+				snap.pendingChannels[channel.ID] = mergeChannelRecord(snap.pendingChannels[channel.ID], channel)
+			} else {
+				merged := mergeChannelRecord(channelLookup[channel.ID], channel)
+				merged = mergeChannelRecord(snap.pendingChannels[channel.ID], merged)
+				merged = mergeChannelRecord(snap.channels[channel.ID], merged)
+				delete(snap.pendingChannels, channel.ID)
+				snap.channels[channel.ID] = merged
+				channelLookup[channel.ID] = merged
+				if merged.GuildID == DirectMessageGuildID {
+					if _, ok := snap.guilds[merged.GuildID]; !ok {
+						snap.guilds[merged.GuildID] = syntheticGuild(merged.GuildID, guildName(merged.GuildID))
+					}
 				}
 			}
 		}
@@ -130,7 +136,7 @@ func parseChannel(raw map[string]any, channelLookup map[string]store.ChannelReco
 			guildID = routed
 		}
 	}
-	if guildID == "" {
+	if guildID == "" && parentID == "" {
 		return store.ChannelRecord{}, false
 	}
 	if name == "" {
@@ -201,6 +207,11 @@ func mergeChannelRecord(existing, incoming store.ChannelRecord) store.ChannelRec
 	}
 	if existing.ThreadParentID != "" {
 		merged.ThreadParentID = existing.ThreadParentID
+		if existing.ParentID == "" {
+			merged.ParentID = existing.ThreadParentID
+		}
+	} else if existing.ParentID != "" && isThreadKind(merged.Kind) {
+		merged.ThreadParentID = existing.ParentID
 	}
 	if isThreadKind(merged.Kind) && merged.ThreadParentID == "" && merged.ParentID != "" {
 		merged.ThreadParentID = merged.ParentID
@@ -224,6 +235,54 @@ func mergeChannelRecord(existing, incoming store.ChannelRecord) store.ChannelRec
 		merged.RawJSON = withRawField(merged.RawJSON, "parent_id", merged.ParentID)
 	}
 	return merged
+}
+
+func applyThreadHint(existing store.ChannelRecord, threadID, guildID string, hint threadParentHint) store.ChannelRecord {
+	if existing.ID == "" {
+		name := firstNonEmpty(hint.name, "channel-"+shortID(threadID))
+		return store.ChannelRecord{
+			ID:             threadID,
+			GuildID:        guildID,
+			ParentID:       hint.parentID,
+			Kind:           "thread_public",
+			Name:           name,
+			ThreadParentID: hint.parentID,
+			RawJSON:        channelRawJSON(map[string]any{"type": 11, "parent_id": hint.parentID}, threadID, guildID, name, "thread_public"),
+		}
+	}
+	updated := existing
+	if updated.GuildID == "" {
+		updated.GuildID = guildID
+	}
+	if updated.Kind == "" || updated.Kind == "desktop" {
+		updated.Kind = "thread_public"
+	}
+	if isPlaceholderChannelName(updated.Name, threadID) && hint.name != "" {
+		updated.Name = hint.name
+	}
+	if updated.ParentID == "" {
+		if updated.ThreadParentID != "" {
+			updated.ParentID = updated.ThreadParentID
+		} else {
+			updated.ParentID = hint.parentID
+		}
+	}
+	if updated.ThreadParentID == "" && isThreadKind(updated.Kind) {
+		if updated.ParentID != "" {
+			updated.ThreadParentID = updated.ParentID
+		} else {
+			updated.ThreadParentID = hint.parentID
+		}
+	}
+	if updated.RawJSON != "" {
+		if updated.GuildID != "" {
+			updated.RawJSON = withRawGuildID(updated.RawJSON, updated.GuildID)
+		}
+		if updated.ParentID != "" {
+			updated.RawJSON = withRawField(updated.RawJSON, "parent_id", updated.ParentID)
+		}
+	}
+	return updated
 }
 
 func collectThreadCreatedHint(snap snapshot, raw map[string]any, record store.MessageRecord) {

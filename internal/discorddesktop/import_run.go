@@ -70,6 +70,11 @@ func (r *importRun) scanBatch(candidates []fileCandidate, snap snapshot, retry b
 			pendingKeys[key] = append(pendingKeys[key], id)
 		}
 	}
+	for id := range snap.pendingChannels {
+		for _, key := range files.channelSources[id] {
+			pendingKeys[key] = append(pendingKeys[key], "channel:"+id)
+		}
+	}
 	if !retry && len(pendingKeys) > 0 {
 		if r.pendingLookupSize < 0 {
 			r.pendingLookupSize = len(r.channelLookup)
