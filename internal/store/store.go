@@ -141,6 +141,7 @@ type MemberRow struct {
 }
 
 type ChannelRow struct {
+	Tags             []string  `json:"tags,omitempty"`
 	ID               string    `json:"id"`
 	GuildID          string    `json:"guild_id"`
 	ParentID         string    `json:"parent_id,omitempty"`

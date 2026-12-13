@@ -31,7 +31,9 @@ func TestClientRESTWrappers(t *testing.T) {
 	mux.HandleFunc("/api/v10/users/@me/guilds", writeJSON([]map[string]any{
 		{"id": "g1", "name": "Guild One"},
 	}))
-	mux.HandleFunc("/api/v10/guilds/g1", writeJSON(map[string]any{"id": "g1", "name": "Guild One"}))
+	mux.HandleFunc("/api/v10/guilds/g1", writeJSON(map[string]any{"id": "g1", "name": "Guild One", "owner_id": "bot"}))
+	mux.HandleFunc("/api/v10/channels/c1", writeJSON(map[string]any{"id": "c1", "guild_id": "g1", "type": 0}))
+	mux.HandleFunc("/api/v10/guilds/g1/members/bot", writeJSON(map[string]any{"user": map[string]any{"id": "bot"}, "roles": []string{}}))
 	mux.HandleFunc("/api/v10/guilds/g1/channels", writeJSON([]map[string]any{
 		{"id": "c1", "guild_id": "g1", "name": "general", "type": 0},
 	}))
@@ -213,6 +215,11 @@ func TestThreadsArchivedKeepsSubsecondPageCursor(t *testing.T) {
 			}
 			var cursors []string
 			mux := http.NewServeMux()
+			if private {
+				archivePermissionFixture(mux, func() int64 {
+					return discordgo.PermissionViewChannel | discordgo.PermissionManageThreads | discordgo.PermissionReadMessageHistory
+				})
+			}
 			mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 				raw := r.URL.Query().Get("before")
 				cursors = append(cursors, raw)

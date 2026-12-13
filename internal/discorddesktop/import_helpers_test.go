@@ -32,7 +32,7 @@ func TestFileIndexSharedAcrossScanModes(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	index := map[string]fileFingerprint{"fixture.json": {Size: 123, ModUnixNS: 456, Status: fileStatusImported}}
-	require.NoError(t, saveFileIndex(ctx, st, index))
+	require.NoError(t, saveFileIndex(ctx, st, index, Stats{}))
 	for _, opts := range []Options{{}, {FullCache: true}} {
 		state, err := loadScanState(ctx, st, opts)
 		require.NoError(t, err)
@@ -66,21 +66,6 @@ func TestSnapshotCopyHelpers(t *testing.T) {
 	require.Equal(t, "random", base.channels["111111111111111122"].Name)
 }
 
-func TestSnapshotWithoutMessageEvents(t *testing.T) {
-	snap := newSnapshot()
-	snap.messages["333333333333333346"] = store.MessageMutation{
-		Record: store.MessageRecord{ID: "333333333333333346"},
-		Options: store.WriteOptions{
-			AppendEvent:      true,
-			EnqueueEmbedding: true,
-		},
-	}
-	stripped := snapshotWithoutMessageEvents(snap)
-	require.False(t, stripped.messages["333333333333333346"].Options.AppendEvent)
-	require.True(t, stripped.messages["333333333333333346"].Options.EnqueueEmbedding)
-	require.True(t, snap.messages["333333333333333346"].Options.AppendEvent)
-}
-
 func TestRouteFilteredCacheHelpers(t *testing.T) {
 	require.Equal(t, fileSourceCacheData, sourceForPath("/tmp/discord", "/tmp/discord/Cache/Cache_Data/entry", "Cache/Cache_Data/entry"))
 	require.Equal(t, fileSourceCacheData, sourceForPath("/tmp/discord", "/tmp/discord/Service Worker/CacheStorage/cache/entry", "Service Worker/CacheStorage/cache/entry"))
@@ -91,12 +76,16 @@ func TestCacheFileHasRouteHint(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "route"), []byte("https://discord.com/api/v9/channels/111111111111111121/messages?limit=50"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain"), []byte("no discord route here"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "icon"), []byte("1/0/https://cdn.discordapp.com/channel-icons/111111111111111131/abc.png"), 0o600))
 
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	defer func() { _ = root.Close() }()
 
 	ok, err := cacheFileHasRouteHint(root, "route")
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = cacheFileHasRouteHint(root, "icon")
 	require.NoError(t, err)
 	require.True(t, ok)
 	ok, err = cacheFileHasRouteHint(root, "plain")
@@ -128,7 +117,7 @@ func TestImportAndStateEdgeBranches(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, dir, stats.Path)
-	require.Equal(t, 1, stats.Checkpoints)
+	require.Zero(t, stats.Checkpoints)
 
 	stats, err = Import(ctx, nil, Options{Path: filepath.Join(dir, "missing"), DryRun: true})
 	require.NoError(t, err)
@@ -175,16 +164,15 @@ func TestSnapshotFinalizeAndCommitBranches(t *testing.T) {
 	recordUnresolved(unresolved, totals, stats)
 	require.Equal(t, 2, stats.SkippedMessages)
 
-	state := scanState{current: map[string]fileFingerprint{}}
+	state := scanState{current: map[string]fileFingerprint{}, saved: map[string]fileFingerprint{}}
 	candidates := []fileCandidate{{relKey: "Cache_Data/entry", fingerprint: fileFingerprint{Size: 10, ModUnixNS: 20}}}
-	require.NoError(t, commitSnapshot(ctx, s, Options{DryRun: true}, state, candidates, newSnapshot(), true, totals, stats))
-	require.NoError(t, commitSnapshot(ctx, s, Options{}, state, candidates, newSnapshot(), false, totals, stats))
-	require.NoError(t, commitSnapshot(ctx, s, Options{}, state, candidates, newSnapshot(), true, totals, stats))
-	require.True(t, isImportedFingerprint(state.current["Cache_Data/entry"]))
-
-	require.NoError(t, checkpointScannedCandidates(ctx, s, Options{DryRun: true}, state, candidates, stats))
-	require.NoError(t, checkpointScannedCandidates(ctx, s, Options{}, state, candidates, stats))
+	pending := map[string][]string{"Cache_Data/entry": {"pending"}}
+	require.NoError(t, commitSnapshot(ctx, s, Options{DryRun: true}, state, candidates, newSnapshot(), pending, unresolved, totals, stats))
+	require.Empty(t, state.current)
+	require.NoError(t, commitSnapshot(ctx, s, Options{}, state, candidates, newSnapshot(), pending, unresolved, totals, stats))
 	require.False(t, isImportedFingerprint(state.current["Cache_Data/entry"]))
+	require.NoError(t, commitSnapshot(ctx, s, Options{}, state, candidates, newSnapshot(), nil, nil, totals, stats))
+	require.True(t, isImportedFingerprint(state.current["Cache_Data/entry"]))
 }
 
 func TestRouteHintCollectionBranches(t *testing.T) {
