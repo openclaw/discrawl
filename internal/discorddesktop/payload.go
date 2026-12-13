@@ -19,17 +19,20 @@ func collectValue(snap snapshot, channelLookup map[string]store.ChannelRecord, v
 	case map[string]any:
 		collectUserLabel(snap, typed)
 		collectSelectedDirectMessageRoutes(snap, typed)
-		if channel, ok := parseChannel(typed); ok {
-			snap.channels[channel.ID] = channel
-			channelLookup[channel.ID] = channel
-			if channel.GuildID == DirectMessageGuildID {
-				if _, ok := snap.guilds[channel.GuildID]; !ok {
-					snap.guilds[channel.GuildID] = syntheticGuild(channel.GuildID, guildName(channel.GuildID))
+		if channel, ok := parseChannel(typed, channelLookup, snap.routes); ok {
+			merged := mergeChannelRecord(channelLookup[channel.ID], channel)
+			merged = mergeChannelRecord(snap.channels[channel.ID], merged)
+			snap.channels[channel.ID] = merged
+			channelLookup[channel.ID] = merged
+			if merged.GuildID == DirectMessageGuildID {
+				if _, ok := snap.guilds[merged.GuildID]; !ok {
+					snap.guilds[merged.GuildID] = syntheticGuild(merged.GuildID, guildName(merged.GuildID))
 				}
 			}
 		}
 		if message, ok := parseMessage(typed, fallbackTime, channelLookup); ok {
 			snap.messages[message.Record.ID] = message
+			collectThreadCreatedHint(snap, typed, message.Record)
 		}
 		for _, child := range typed {
 			collectValue(snap, channelLookup, child, fallbackTime)
@@ -97,7 +100,7 @@ func collectChannelRoute(snap snapshot, channelID, guildID string) {
 	snap.routes[channelID] = guildID
 }
 
-func parseChannel(raw map[string]any) (store.ChannelRecord, bool) {
+func parseChannel(raw map[string]any, channelLookup map[string]store.ChannelRecord, routes map[string]string) (store.ChannelRecord, bool) {
 	id := stringField(raw, "id")
 	if !looksSnowflake(id) {
 		return store.ChannelRecord{}, false
@@ -108,6 +111,10 @@ func parseChannel(raw map[string]any) (store.ChannelRecord, bool) {
 	typeValue, hasType := intField(raw, "type")
 	name := strings.TrimSpace(stringField(raw, "name"))
 	recipients, hasRecipients := raw["recipients"].([]any)
+	parentID := stringField(raw, "parent_id")
+	if !looksSnowflake(parentID) {
+		parentID = ""
+	}
 	guildID := stringField(raw, "guild_id")
 	isDM := guildID == "" && (typeValue == 1 || typeValue == 3 || hasRecipients)
 	if !hasType && !hasRecipients && name == "" {
@@ -115,6 +122,13 @@ func parseChannel(raw map[string]any) (store.ChannelRecord, bool) {
 	}
 	if isDM {
 		guildID = DirectMessageGuildID
+	}
+	if guildID == "" && parentID != "" {
+		if parent, ok := channelLookup[parentID]; ok && parent.GuildID != "" && parent.GuildID != DirectMessageGuildID {
+			guildID = parent.GuildID
+		} else if routed := routes[parentID]; routed != "" && routed != DirectMessageGuildID {
+			guildID = routed
+		}
 	}
 	if guildID == "" {
 		return store.ChannelRecord{}, false
@@ -129,14 +143,120 @@ func parseChannel(raw map[string]any) (store.ChannelRecord, bool) {
 			name = "channel-" + shortID(id)
 		}
 	}
-	rawJSON := channelRawJSON(raw, id, guildID, name, kindForChannelType(typeValue, isDM))
+	kind := kindForChannelType(typeValue, isDM)
+	threadParentID := ""
+	if isThreadKind(kind) && parentID != "" {
+		threadParentID = parentID
+	}
+	var isArchived, isLocked bool
+	var archiveTimestamp string
+	if meta, _ := raw["thread_metadata"].(map[string]any); meta != nil {
+		isArchived = boolField(meta, "archived")
+		isLocked = boolField(meta, "locked")
+		archiveTimestamp = formatOptionalTime(parseDiscordTime(stringField(meta, "archive_timestamp")))
+	}
+	rawJSON := channelRawJSON(raw, id, guildID, name, kind)
 	return store.ChannelRecord{
-		ID:      id,
-		GuildID: guildID,
-		Kind:    kindForChannelType(typeValue, isDM),
-		Name:    name,
-		RawJSON: rawJSON,
+		ID:               id,
+		GuildID:          guildID,
+		ParentID:         parentID,
+		Kind:             kind,
+		Name:             name,
+		IsArchived:       isArchived,
+		IsLocked:         isLocked,
+		IsPrivateThread:  kind == "thread_private",
+		ThreadParentID:   threadParentID,
+		ArchiveTimestamp: archiveTimestamp,
+		RawJSON:          rawJSON,
 	}, true
+}
+
+func isThreadKind(kind string) bool {
+	return kind == "thread_announcement" || kind == "thread_public" || kind == "thread_private"
+}
+
+func isPlaceholderChannelName(name, id string) bool {
+	return name == "" || name == "channel-"+shortID(id) || name == "dm-"+shortID(id)
+}
+
+func mergeChannelRecord(existing, incoming store.ChannelRecord) store.ChannelRecord {
+	if existing.ID == "" {
+		return incoming
+	}
+	if incoming.ID == "" {
+		return existing
+	}
+	merged := incoming
+	if merged.GuildID == "" {
+		merged.GuildID = existing.GuildID
+	}
+	if existing.ParentID != "" {
+		merged.ParentID = existing.ParentID
+	}
+	if merged.Kind == "" || merged.Kind == "desktop" || (isThreadKind(existing.Kind) && !isThreadKind(merged.Kind)) {
+		merged.Kind = existing.Kind
+	}
+	if isPlaceholderChannelName(merged.Name, merged.ID) && !isPlaceholderChannelName(existing.Name, existing.ID) {
+		merged.Name = existing.Name
+	}
+	if existing.ThreadParentID != "" {
+		merged.ThreadParentID = existing.ThreadParentID
+	}
+	if isThreadKind(merged.Kind) && merged.ThreadParentID == "" && merged.ParentID != "" {
+		merged.ThreadParentID = merged.ParentID
+	}
+	if merged.Topic == "" {
+		merged.Topic = existing.Topic
+	}
+	if merged.Position == 0 {
+		merged.Position = existing.Position
+	}
+	if merged.ArchiveTimestamp == "" {
+		merged.ArchiveTimestamp = existing.ArchiveTimestamp
+	}
+	merged.IsNSFW = merged.IsNSFW || existing.IsNSFW
+	merged.IsArchived = merged.IsArchived || existing.IsArchived
+	merged.IsLocked = merged.IsLocked || existing.IsLocked
+	merged.IsPrivateThread = merged.IsPrivateThread || existing.IsPrivateThread
+	if merged.RawJSON == "" {
+		merged.RawJSON = existing.RawJSON
+	} else if merged.ParentID != "" {
+		merged.RawJSON = withRawField(merged.RawJSON, "parent_id", merged.ParentID)
+	}
+	return merged
+}
+
+func collectThreadCreatedHint(snap snapshot, raw map[string]any, record store.MessageRecord) {
+	if record.MessageType != 18 {
+		return
+	}
+	ref, _ := raw["message_reference"].(map[string]any)
+	threadID := stringField(ref, "channel_id")
+	if !looksSnowflake(threadID) || threadID == record.ChannelID {
+		return
+	}
+	recordThreadParentHint(snap, threadID, threadParentHint{
+		parentID: record.ChannelID,
+		guildID:  firstNonEmpty(stringField(ref, "guild_id"), record.GuildID),
+		name:     strings.TrimSpace(record.Content),
+	})
+}
+
+func recordThreadParentHint(snap snapshot, threadID string, hint threadParentHint) {
+	if !looksSnowflake(threadID) || !looksSnowflake(hint.parentID) || threadID == hint.parentID {
+		return
+	}
+	existing := snap.threadParents[threadID]
+	if existing.parentID == "" {
+		existing.parentID = hint.parentID
+	}
+	if existing.guildID == "" {
+		existing.guildID = hint.guildID
+	}
+	if existing.name == "" {
+		existing.name = hint.name
+	}
+	snap.threadParents[threadID] = existing
 }
 
 func parseMessage(raw map[string]any, fallbackTime time.Time, channels map[string]store.ChannelRecord) (store.MessageMutation, bool) {
@@ -485,14 +605,18 @@ func kindForChannelType(typeValue int, dm bool) string {
 }
 
 func channelRawJSON(raw map[string]any, id, guildID, name, kind string) string {
-	return marshalJSONString(map[string]any{
+	payload := map[string]any{
 		"id":       id,
 		"guild_id": guildID,
 		"name":     name,
 		"kind":     kind,
 		"source":   "discord_desktop",
 		"type":     raw["type"],
-	}, "{}")
+	}
+	if parentID := stringField(raw, "parent_id"); looksSnowflake(parentID) {
+		payload["parent_id"] = parentID
+	}
+	return marshalJSONString(payload, "{}")
 }
 
 func messageRawJSON(raw map[string]any, id, guildID, channelID, authorID string) string {

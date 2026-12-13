@@ -398,7 +398,13 @@ func cacheFileHasRouteHint(rootFS *os.Root, relPath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return channelRouteRE.Match(data) || apiMessagesRouteRE.Match(data) || channelIconRouteRE.Match(data), nil
+	return channelRouteRE.Match(data) ||
+		apiMessagesRouteRE.Match(data) ||
+		apiChannelThreadsRouteRE.Match(data) ||
+		apiGuildThreadsRouteRE.Match(data) ||
+		apiGuildSearchRouteRE.Match(data) ||
+		apiChannelMetaRouteRE.Match(data) ||
+		channelIconRouteRE.Match(data), nil
 }
 
 func cacheFileHasChannelIconHint(rootFS *os.Root, relPath string) (bool, error) {

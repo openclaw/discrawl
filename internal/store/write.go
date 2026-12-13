@@ -332,7 +332,7 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 		}
 		// A sparse cached record cannot tell "not archived" from "unknown",
 		// so it never clears thread state or topic that a fuller source stored.
-		if channel.ThreadParentID == "" {
+		if stored.threadParent != "" {
 			channel.ThreadParentID = stored.threadParent
 		}
 		if channel.Topic == "" {

@@ -55,10 +55,16 @@ func loadScanState(ctx context.Context, st *store.Store, opts Options) (scanStat
 	}
 	for _, channel := range channels {
 		state.channels[channel.ID] = store.ChannelRecord{
-			ID:      channel.ID,
-			GuildID: channel.GuildID,
-			Kind:    channel.Kind,
-			Name:    channel.Name,
+			ID:               channel.ID,
+			GuildID:          channel.GuildID,
+			ParentID:         channel.ParentID,
+			Kind:             channel.Kind,
+			Name:             channel.Name,
+			IsArchived:       channel.IsArchived,
+			IsLocked:         channel.IsLocked,
+			IsPrivateThread:  channel.IsPrivateThread,
+			ThreadParentID:   channel.ThreadParentID,
+			ArchiveTimestamp: formatOptionalTime(channel.ArchiveTimestamp),
 		}
 	}
 	return state, nil
