@@ -55,19 +55,20 @@ func loadScanState(ctx context.Context, st *store.Store, opts Options) (scanStat
 	}
 	for _, channel := range channels {
 		state.channels[channel.ID] = store.ChannelRecord{
-			ID:      channel.ID,
-			GuildID: channel.GuildID,
-			Kind:    channel.Kind,
-			Name:    channel.Name,
+			ID:              channel.ID,
+			GuildID:         channel.GuildID,
+			ParentID:        channel.ParentID,
+			Kind:            channel.Kind,
+			Name:            channel.Name,
+			IsPrivateThread: channel.IsPrivateThread,
+			ThreadParentID:  channel.ThreadParentID,
 		}
 	}
 	return state, nil
 }
 
-// Both legacy indexes can certify unresolved files as imported. Recheck them
-// once, retaining the index so upgrade is not mistaken for first-import pruning.
 func loadLegacyFileIndex(ctx context.Context, st *store.Store) (map[string]fileFingerprint, error) {
-	for _, scope := range []string{wiretapFileIndexScopeV2, wiretapFileIndexScopeV1} {
+	for _, scope := range []string{wiretapFileIndexScopeV3, wiretapFileIndexScopeV2, wiretapFileIndexScopeV1} {
 		raw, err := st.GetSyncState(ctx, scope)
 		if err != nil {
 			return nil, err
@@ -77,7 +78,7 @@ func loadLegacyFileIndex(ctx context.Context, st *store.Store) (map[string]fileF
 			continue
 		}
 		for relKey, fingerprint := range legacy {
-			legacy[relKey] = skippedFingerprint(fingerprint)
+			legacy[relKey] = legacyFileFingerprint(fingerprint)
 		}
 		return legacy, nil
 	}
@@ -112,6 +113,13 @@ func importedFingerprint(fingerprint fileFingerprint) fileFingerprint {
 func skippedFingerprint(fingerprint fileFingerprint) fileFingerprint {
 	fingerprint.Status = fileStatusSkipped
 	fingerprint.PendingIDs = ""
+	return fingerprint
+}
+
+func legacyFileFingerprint(fingerprint fileFingerprint) fileFingerprint {
+	pendingIDs := fingerprint.PendingIDs
+	fingerprint = skippedFingerprint(fingerprint)
+	fingerprint.PendingIDs = pendingIDs
 	return fingerprint
 }
 

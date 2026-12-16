@@ -12,12 +12,20 @@ import (
 	"github.com/openclaw/discrawl/internal/store"
 )
 
+type threadParentHint struct {
+	parentID string
+	guildID  string
+	name     string
+}
+
 type snapshot struct {
-	guilds     map[string]store.GuildRecord
-	channels   map[string]store.ChannelRecord
-	messages   map[string]store.MessageMutation
-	routes     map[string]string
-	userLabels map[string]userLabel
+	guilds          map[string]store.GuildRecord
+	channels        map[string]store.ChannelRecord
+	pendingChannels map[string]store.ChannelRecord
+	messages        map[string]store.MessageMutation
+	routes          map[string]string
+	userLabels      map[string]userLabel
+	threadParents   map[string]threadParentHint
 }
 
 type scanTotals struct {
@@ -34,14 +42,16 @@ type scanTotals struct {
 type unresolvedMessages map[string]string
 
 const (
-	wiretapFileIndexScope   = "wiretap:file_index:v3"
+	wiretapFileIndexScope   = "wiretap:file_index:v4"
+	wiretapFileIndexScopeV3 = "wiretap:file_index:v3"
 	wiretapFileIndexScopeV2 = "wiretap:file_index:v2"
 	wiretapFileIndexScopeV1 = "wiretap:file_index:v1"
 )
 
 const (
-	fileStatusImported = "imported"
-	fileStatusSkipped  = "skipped"
+	fileStatusImported   = "imported"
+	fileStatusSkipped    = "skipped"
+	pendingChannelPrefix = "channel:"
 )
 
 func newScanTotals() scanTotals {
@@ -58,7 +68,9 @@ func newScanTotals() scanTotals {
 }
 
 func finalizeSnapshot(snap snapshot, channelLookup map[string]store.ChannelRecord, totals scanTotals, stats *Stats, recordSkipped bool) unresolvedMessages {
+	reconcileThreads(snap, channelLookup)
 	reconcileMessages(snap, channelLookup)
+	reconcileThreads(snap, channelLookup)
 	inferDirectMessageNames(snap)
 	reconcileMessages(snap, channelLookup)
 	unresolved := unresolvedMessages{}
@@ -96,7 +108,7 @@ func finalizeSnapshot(snap snapshot, channelLookup map[string]store.ChannelRecor
 		}
 	}
 	for id, channel := range snap.channels {
-		channelLookup[id] = channel
+		channelLookup[id] = mergeChannelRecord(channelLookup[id], channel)
 		totals.channels[id] = struct{}{}
 	}
 	for id := range snap.guilds {
@@ -201,11 +213,13 @@ func commitSnapshot(ctx context.Context, st *store.Store, opts Options, state sc
 
 func newSnapshot() snapshot {
 	return snapshot{
-		guilds:     map[string]store.GuildRecord{},
-		channels:   map[string]store.ChannelRecord{},
-		messages:   map[string]store.MessageMutation{},
-		routes:     map[string]string{},
-		userLabels: map[string]userLabel{},
+		guilds:          map[string]store.GuildRecord{},
+		channels:        map[string]store.ChannelRecord{},
+		pendingChannels: map[string]store.ChannelRecord{},
+		messages:        map[string]store.MessageMutation{},
+		routes:          map[string]string{},
+		userLabels:      map[string]userLabel{},
+		threadParents:   map[string]threadParentHint{},
 	}
 }
 
@@ -213,6 +227,8 @@ func newSnapshotWithContext(base snapshot) snapshot {
 	snap := newSnapshot()
 	maps.Copy(snap.routes, base.routes)
 	maps.Copy(snap.userLabels, base.userLabels)
+	maps.Copy(snap.pendingChannels, base.pendingChannels)
+	maps.Copy(snap.threadParents, base.threadParents)
 	return snap
 }
 
@@ -221,7 +237,20 @@ func mergeSnapshotContext(base snapshot, next snapshot) {
 		collectChannelRoute(base, channelID, guildID)
 	}
 	maps.Copy(base.userLabels, next.userLabels)
-	maps.Copy(base.channels, next.channels)
+	for id, ch := range next.channels {
+		base.channels[id] = mergeChannelRecord(base.channels[id], ch)
+		delete(base.pendingChannels, id)
+		delete(base.threadParents, id)
+	}
+	for id, ch := range next.pendingChannels {
+		if _, resolved := base.channels[id]; resolved {
+			continue
+		}
+		base.pendingChannels[id] = mergeChannelRecord(base.pendingChannels[id], ch)
+	}
+	for threadID, hint := range next.threadParents {
+		recordThreadParentHint(base, threadID, hint)
+	}
 }
 
 func copyChannelLookup(in map[string]store.ChannelRecord) map[string]store.ChannelRecord {
@@ -414,15 +443,104 @@ func reconcileMessages(snap snapshot, channelLookup map[string]store.ChannelReco
 	}
 }
 
+func resolvePendingChannels(snap snapshot, channelLookup map[string]store.ChannelRecord) {
+	for progress := true; progress; {
+		progress = false
+		for id, pending := range snap.pendingChannels {
+			guildID := firstNonEmpty(
+				snap.channels[id].GuildID,
+				channelLookup[id].GuildID,
+				snap.routes[id],
+				snap.channels[pending.ParentID].GuildID,
+				channelLookup[pending.ParentID].GuildID,
+				snap.routes[pending.ParentID],
+			)
+			if guildID == "" || guildID == DirectMessageGuildID {
+				continue
+			}
+			pending.GuildID = guildID
+			pending.RawJSON = withRawGuildID(pending.RawJSON, guildID)
+			merged := mergeChannelRecord(channelLookup[id], pending)
+			merged = mergeChannelRecord(snap.channels[id], merged)
+			snap.channels[id] = merged
+			channelLookup[id] = merged
+			collectChannelRoute(snap, id, guildID)
+			delete(snap.pendingChannels, id)
+			progress = true
+		}
+	}
+}
+
+func reconcileThreads(snap snapshot, channelLookup map[string]store.ChannelRecord) {
+	for _, msg := range snap.messages {
+		if msg.Record.GuildID != "" && msg.Record.GuildID != DirectMessageGuildID && channelLookup[msg.Record.ChannelID].GuildID == "" {
+			collectChannelRoute(snap, msg.Record.ChannelID, msg.Record.GuildID)
+		}
+	}
+	resolvePendingChannels(snap, channelLookup)
+	for _, msg := range snap.messages {
+		if msg.Record.ChannelID == "" || msg.Record.ChannelID == msg.Record.ID {
+			continue
+		}
+		if ch, ok := snap.channels[msg.Record.ID]; ok && isThreadKind(ch.Kind) && (ch.ParentID == "" || ch.ThreadParentID == "") {
+			recordThreadParentHint(snap, msg.Record.ID, threadParentHint{
+				parentID: msg.Record.ChannelID,
+				guildID:  firstNonEmpty(msg.Record.GuildID, ch.GuildID),
+			})
+		} else if ch, ok := channelLookup[msg.Record.ID]; ok && isThreadKind(ch.Kind) && (ch.ParentID == "" || ch.ThreadParentID == "") {
+			recordThreadParentHint(snap, msg.Record.ID, threadParentHint{
+				parentID: msg.Record.ChannelID,
+				guildID:  firstNonEmpty(msg.Record.GuildID, ch.GuildID),
+			})
+		} else if ch, ok := snap.pendingChannels[msg.Record.ID]; ok && isThreadKind(ch.Kind) && (ch.ParentID == "" || ch.ThreadParentID == "") {
+			recordThreadParentHint(snap, msg.Record.ID, threadParentHint{
+				parentID: msg.Record.ChannelID,
+				guildID:  msg.Record.GuildID,
+			})
+		}
+	}
+	for threadID, hint := range snap.threadParents {
+		guildID := firstNonEmpty(
+			hint.guildID,
+			snap.channels[threadID].GuildID,
+			channelLookup[threadID].GuildID,
+			snap.routes[threadID],
+			snap.channels[hint.parentID].GuildID,
+			channelLookup[hint.parentID].GuildID,
+			snap.routes[hint.parentID],
+		)
+		if guildID == "" || guildID == DirectMessageGuildID {
+			continue
+		}
+		collectChannelRoute(snap, threadID, guildID)
+		_, inSnap := snap.channels[threadID]
+		_, inPending := snap.pendingChannels[threadID]
+		existing := mergeChannelRecord(channelLookup[threadID], snap.pendingChannels[threadID])
+		existing = mergeChannelRecord(existing, snap.channels[threadID])
+		updated := applyThreadHint(existing, threadID, guildID, hint)
+		delete(snap.pendingChannels, threadID)
+		delete(snap.threadParents, threadID)
+		if inSnap || inPending || updated != existing {
+			snap.channels[threadID] = updated
+			channelLookup[threadID] = updated
+		}
+	}
+	resolvePendingChannels(snap, channelLookup)
+}
+
 func withRawGuildID(rawJSON, guildID string) string {
-	if rawJSON == "" || guildID == "" {
+	return withRawField(rawJSON, "guild_id", guildID)
+}
+
+func withRawField(rawJSON, key, value string) string {
+	if rawJSON == "" || value == "" {
 		return rawJSON
 	}
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(rawJSON), &raw); err != nil {
 		return rawJSON
 	}
-	raw["guild_id"] = guildID
+	raw[key] = value
 	body, err := json.Marshal(raw)
 	if err != nil {
 		return rawJSON

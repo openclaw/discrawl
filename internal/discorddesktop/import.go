@@ -24,8 +24,12 @@ const (
 )
 
 var (
-	channelRouteRE     = regexp.MustCompile(`/channels/(@me|[0-9]{12,24})/([0-9]{12,24})`)
-	apiMessagesRouteRE = regexp.MustCompile(`/api/v[0-9]+/channels/[0-9]{12,24}/messages`)
+	channelRouteRE           = regexp.MustCompile(`/channels/(@me|[0-9]{12,24})/([0-9]{12,24})`)
+	apiMessagesRouteRE       = regexp.MustCompile(`/api/v[0-9]+/channels/[0-9]{12,24}/messages`)
+	apiChannelThreadsRouteRE = regexp.MustCompile(`/api/v[0-9]+/channels/[0-9]{12,24}/threads/`)
+	apiGuildThreadsRouteRE   = regexp.MustCompile(`/api/v[0-9]+/guilds/[0-9]{12,24}/threads/`)
+	apiGuildSearchRouteRE    = regexp.MustCompile(`/api/v[0-9]+/guilds/[0-9]{12,24}/messages/search`)
+	apiChannelMetaRouteRE    = regexp.MustCompile(`/api/v[0-9]+/channels/[0-9]{12,24}(?:[^/0-9]|$)`)
 	// Only group DMs carry channel icons, so a cached channel-icon URL proves @me.
 	channelIconRouteRE = regexp.MustCompile(`/channel-icons/([0-9]{12,24})/`)
 )
@@ -97,11 +101,13 @@ func Import(ctx context.Context, st *store.Store, opts Options) (Stats, error) {
 		if opts.DryRun {
 			return stats, nil
 		}
-		skipped, err := writeSnapshot(ctx, st, snap, len(state.previous) == 0)
-		if err != nil {
-			return stats, err
+		if len(state.previous) == 0 || !maps.Equal(state.current, state.previous) {
+			skipped, err := writeSnapshot(ctx, st, snap, len(state.previous) == 0)
+			if err != nil {
+				return stats, err
+			}
+			recordPolicySkipped(skipped, totals, &stats)
 		}
-		recordPolicySkipped(skipped, totals, &stats)
 		if !maps.Equal(state.current, state.previous) {
 			if err := saveFileIndex(ctx, st, state.current, stats); err != nil {
 				return stats, err

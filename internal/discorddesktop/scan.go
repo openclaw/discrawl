@@ -113,6 +113,7 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 	stats := Stats{Path: root, FullCache: true, StartedAt: now().UTC()}
 	snap := newSnapshot()
 	messageSources := map[string][]string{}
+	channelSources := map[string][]string{}
 	rootFS, err := os.OpenRoot(root)
 	if err != nil {
 		stats.FinishedAt = now().UTC()
@@ -167,15 +168,19 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 			stats.FilesSkipped++
 			return ignoreCacheFileError(err)
 		}
-		// Share channel context while retaining each message's source files.
 		fileSnap := snap
 		fileSnap.messages = make(map[string]store.MessageMutation)
+		fileSnap.pendingChannels = make(map[string]store.ChannelRecord)
 		if err := scanFileData(ctx, data, info, maxBytes, fileSnap, state.channels, &stats); err != nil {
 			return err
 		}
 		for id, message := range fileSnap.messages {
 			snap.messages[id] = message
 			messageSources[id] = append(messageSources[id], relKey)
+		}
+		for id, channel := range fileSnap.pendingChannels {
+			snap.pendingChannels[id] = mergeChannelRecord(snap.pendingChannels[id], channel)
+			channelSources[id] = append(channelSources[id], relKey)
 		}
 		state.current[relKey] = importedFingerprint(fingerprint)
 		return nil
@@ -186,6 +191,11 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 	for id := range finalizeSnapshot(snap, state.channels, totals, &stats, true) {
 		for _, key := range messageSources[id] {
 			pending[key] = append(pending[key], id)
+		}
+	}
+	for id := range snap.pendingChannels {
+		for _, key := range channelSources[id] {
+			pending[key] = append(pending[key], pendingChannelPrefix+id)
 		}
 	}
 	for key, ids := range pending {
@@ -296,16 +306,21 @@ func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts 
 type scannedFiles struct {
 	files          []fileCandidate
 	messageSources map[string][]string
+	channelSources map[string][]string
 }
 
 func scanCandidates(ctx context.Context, rootFS *os.Root, opts Options, candidates []fileCandidate, snap snapshot, channelLookup map[string]store.ChannelRecord, stats *Stats) (scannedFiles, error) {
-	result := scannedFiles{messageSources: make(map[string][]string)}
+	result := scannedFiles{
+		messageSources: make(map[string][]string),
+		channelSources: make(map[string][]string),
+	}
 	maxBytes := opts.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxFileBytes
 	}
-	fileSnap := snap // share route and channel context, not message ownership
+	fileSnap := snap
 	fileSnap.messages = make(map[string]store.MessageMutation)
+	fileSnap.pendingChannels = make(map[string]store.ChannelRecord)
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -319,12 +334,17 @@ func scanCandidates(ctx context.Context, rootFS *os.Root, opts Options, candidat
 			continue
 		}
 		clear(fileSnap.messages)
+		clear(fileSnap.pendingChannels)
 		if err := scanFileData(ctx, data, candidate.info, maxBytes, fileSnap, channelLookup, stats); err != nil {
 			return result, err
 		}
 		for id, message := range fileSnap.messages {
 			snap.messages[id] = message
 			result.messageSources[id] = append(result.messageSources[id], candidate.relKey)
+		}
+		for id, channel := range fileSnap.pendingChannels {
+			snap.pendingChannels[id] = mergeChannelRecord(snap.pendingChannels[id], channel)
+			result.channelSources[id] = append(result.channelSources[id], candidate.relKey)
 		}
 		result.files = append(result.files, candidate)
 	}
@@ -398,7 +418,13 @@ func cacheFileHasRouteHint(rootFS *os.Root, relPath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return channelRouteRE.Match(data) || apiMessagesRouteRE.Match(data) || channelIconRouteRE.Match(data), nil
+	return channelRouteRE.Match(data) ||
+		apiMessagesRouteRE.Match(data) ||
+		apiChannelThreadsRouteRE.Match(data) ||
+		apiGuildThreadsRouteRE.Match(data) ||
+		apiGuildSearchRouteRE.Match(data) ||
+		apiChannelMetaRouteRE.Match(data) ||
+		channelIconRouteRE.Match(data), nil
 }
 
 func cacheFileHasChannelIconHint(rootFS *os.Root, relPath string) (bool, error) {

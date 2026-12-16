@@ -36,7 +36,7 @@ discrawl wiretap --watch-every 10s --stats --json
 - preserves existing local `@me` rows when importing a Git snapshot
 - drops message payloads whose channel cannot be classified from cached channel metadata, Discord route URLs, or cached group DM icon URLs; dropped rows are counted as `skipped_messages`
 - retries unresolved payloads when channel metadata becomes available, including JSON inputs and `--full-cache`; older file checkpoints are rechecked once after upgrade
-- in `--full-cache`, only files containing unresolved messages remain retryable; unchanged completed files keep their checkpoints
+- in `--full-cache`, only files containing unresolved messages or pending channel metadata remain retryable; unchanged completed files keep their checkpoints
 - unchanged partial files do not append duplicate observation receipts; late message resolution updates coverage, and interrupted checkpoint publication preserves unresolved counts
 - preserves newer edited messages and deletion markers, and avoids duplicate events when the same cached payload is imported again
 - imports what Discord Desktop has cached locally, not complete live DM history
@@ -49,11 +49,18 @@ discrawl wiretap --watch-every 10s --stats --json
 
 Imports made before the whitespace fix may have joined words across newlines or
 tabs. Upgrading fixes newly imported text; unchanged cache files are normally
-skipped. To repair an affected local archive, stop its writers, take a consistent
-backup, and remove only the `wiretap:file_index:v3` entry from `sync_state` using
-an explicit database write. Run `discrawl wiretap --full-cache` with the same
-configuration, then verify the affected search terms. This re-reads available
-cache files; it cannot recover content that Discord has already evicted.
+skipped. The active file index is `wiretap:file_index:v4`; when it is absent,
+`wiretap` falls back to the newest legacy entry (`wiretap:file_index:v3`, `v2`,
+or `v1`) to recheck completed files once while keeping pending IDs and avoiding
+first-import cleanup.
+
+To repair an affected local archive, stop its writers, take a consistent backup,
+and remove the `wiretap:file_index:v4` entry from `sync_state` (or remove all
+`wiretap:file_index:%` entries if you also want to clear legacy `v3`/`v2`/`v1`
+fallbacks rather than triggering a legacy recheck) using an explicit database
+write. Run `discrawl wiretap --full-cache` with the same configuration, then
+verify the affected search terms. This re-reads available cache files; it cannot
+recover content that Discord has already evicted.
 
 ## Default desktop paths
 

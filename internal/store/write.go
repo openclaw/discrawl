@@ -322,18 +322,19 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 		if stored.deleted != "" {
 			return nil
 		}
-		// Cached metadata may be stale or incomplete: it never replaces
-		// stored ancestry or a known kind, and only fills missing values.
 		if stored.parent != "" {
 			channel.ParentID = stored.parent
 		}
 		if stored.kind != "" && stored.kind != "unknown" {
 			channel.Kind = stored.kind
 		}
-		// A sparse cached record cannot tell "not archived" from "unknown",
-		// so it never clears thread state or topic that a fuller source stored.
-		if channel.ThreadParentID == "" {
+		if stored.threadParent != "" {
 			channel.ThreadParentID = stored.threadParent
+			if stored.parent == "" {
+				channel.ParentID = stored.threadParent
+			}
+		} else if stored.parent != "" && isThreadChannelKind(channel.Kind) {
+			channel.ThreadParentID = stored.parent
 		}
 		if channel.Topic == "" {
 			channel.Topic = stored.topic
@@ -389,18 +390,17 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 	return recordObservedTx(ctx, tx, "channels", changed, channel.ID)
 }
 
-// fillMissingRawKeys keeps a stored provider payload (from bot sync or tail)
-// and adds only the keys a cached payload has that the stored one lacks. The
-// cached source marker is not copied onto a payload from another source.
 func fillMissingRawKeys(stored, cached string) string {
-	base, ok := decodeRawObject(stored)
-	if !ok || base["source"] == "discord_desktop" {
-		// A payload the Desktop cache wrote itself refreshes as before.
+	base, hasBase := decodeRawObject(stored)
+	extra, hasExtra := decodeRawObject(cached)
+	if !hasBase {
 		return cached
 	}
-	extra, ok := decodeRawObject(cached)
-	if !ok {
+	if !hasExtra {
 		return stored
+	}
+	if base["source"] == "discord_desktop" {
+		return cached
 	}
 	for key, value := range extra {
 		if _, present := base[key]; !present && key != "source" {
@@ -1410,6 +1410,15 @@ func nullString(v string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: v, Valid: true}
+}
+
+func isThreadChannelKind(kind string) bool {
+	switch kind {
+	case "thread_public", "thread_private", "thread_news", "thread_announcement":
+		return true
+	default:
+		return false
+	}
 }
 
 func upsertChannelParams(channel ChannelRecord, now string) storedb.UpsertChannelParams {

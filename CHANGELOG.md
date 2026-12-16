@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve thread `parent_id`, `thread_parent_id`, and private-thread flags during Desktop `wiretap` imports, infer missing thread parents from `THREAD_CREATED` and starter messages, and scan cached `/threads/`, `/messages/search`, and `/channels/{id}` responses instead of fast-skipping them.
 - Fix reachable HTTP and JSON vulnerabilities with Go 1.27.5 and x/net 0.64.0; retain the Go 1.27.0 minimum, WebSocket security pin, and SQLite compatibility versions.
 - Refresh compatible terminal, provider SDK, JSON, telemetry, and system dependencies.
 

@@ -65,9 +65,16 @@ func (r *importRun) scanBatch(candidates []fileCandidate, snap snapshot, retry b
 	}
 	unresolved := finalizeSnapshot(snap, r.channelLookup, r.totals, r.stats, retry)
 	pendingKeys := make(map[string][]string)
+	pendingMessageKeys := make(map[string][]string)
 	for id := range unresolved {
 		for _, key := range files.messageSources[id] {
 			pendingKeys[key] = append(pendingKeys[key], id)
+			pendingMessageKeys[key] = append(pendingMessageKeys[key], id)
+		}
+	}
+	for id := range snap.pendingChannels {
+		for _, key := range files.channelSources[id] {
+			pendingKeys[key] = append(pendingKeys[key], pendingChannelPrefix+id)
 		}
 	}
 	if !retry && len(pendingKeys) > 0 {
@@ -95,10 +102,10 @@ func (r *importRun) scanBatch(candidates []fileCandidate, snap snapshot, retry b
 		}
 		sameRevision := sameFileFingerprint(prior, file.fingerprint)
 		progress[file.relKey] = prior.PendingIDs == "" || !sameRevision || prior.PendingIDs != strings.Join(ids, ",")
-		if sameRevision && prior.PendingIDs != "" && len(ids) != 0 {
-			previousPending[file.relKey] = make(map[string]bool)
-			for id := range strings.SplitSeq(prior.PendingIDs, ",") {
-				previousPending[file.relKey][id] = true
+		if sameRevision && prior.PendingIDs != "" {
+			priorIDs, priorHasMessages := parsePendingIDs(prior.PendingIDs)
+			if !priorHasMessages || len(pendingMessageKeys[file.relKey]) != 0 {
+				previousPending[file.relKey] = priorIDs
 			}
 		}
 	}
@@ -119,7 +126,7 @@ func (r *importRun) scanBatch(candidates []fileCandidate, snap snapshot, retry b
 		for _, key := range sources {
 			if progress[key] && (previousPending[key] == nil || previousPending[key][id]) {
 				apply = true
-				complete = complete || len(pendingKeys[key]) == 0
+				complete = complete || len(pendingMessageKeys[key]) == 0
 			}
 		}
 		if !apply && !r.opts.DryRun {
@@ -148,4 +155,22 @@ func (r *importRun) retryPending() error {
 
 func (r *importRun) pendingCanResolve() bool {
 	return len(r.channelLookup) > r.pendingLookupSize || len(r.base.routes) > r.pendingRouteSize
+}
+
+func parsePendingIDs(raw string) (map[string]bool, bool) {
+	if raw == "" {
+		return nil, false
+	}
+	ids := make(map[string]bool)
+	hasMessages := false
+	for id := range strings.SplitSeq(raw, ",") {
+		if id == "" {
+			continue
+		}
+		ids[id] = true
+		if !strings.HasPrefix(id, pendingChannelPrefix) {
+			hasMessages = true
+		}
+	}
+	return ids, hasMessages
 }
