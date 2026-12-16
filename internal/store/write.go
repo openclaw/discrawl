@@ -390,18 +390,17 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 	return recordObservedTx(ctx, tx, "channels", changed, channel.ID)
 }
 
-// fillMissingRawKeys keeps a stored provider payload (from bot sync or tail)
-// and adds only the keys a cached payload has that the stored one lacks. The
-// cached source marker is not copied onto a payload from another source.
 func fillMissingRawKeys(stored, cached string) string {
-	base, ok := decodeRawObject(stored)
-	if !ok || base["source"] == "discord_desktop" {
-		// A payload the Desktop cache wrote itself refreshes as before.
+	base, hasBase := decodeRawObject(stored)
+	extra, hasExtra := decodeRawObject(cached)
+	if !hasBase {
 		return cached
 	}
-	extra, ok := decodeRawObject(cached)
-	if !ok {
+	if !hasExtra {
 		return stored
+	}
+	if base["source"] == "discord_desktop" {
+		return cached
 	}
 	for key, value := range extra {
 		if _, present := base[key]; !present && key != "source" {

@@ -154,31 +154,21 @@ func parseChannel(raw map[string]any, channelLookup map[string]store.ChannelReco
 	if isThreadKind(kind) && parentID != "" {
 		threadParentID = parentID
 	}
-	var isArchived, isLocked bool
-	var archiveTimestamp string
-	if meta, _ := raw["thread_metadata"].(map[string]any); meta != nil {
-		isArchived = boolField(meta, "archived")
-		isLocked = boolField(meta, "locked")
-		archiveTimestamp = formatOptionalTime(parseDiscordTime(stringField(meta, "archive_timestamp")))
-	}
 	rawJSON := channelRawJSON(raw, id, guildID, name, kind)
 	return store.ChannelRecord{
-		ID:               id,
-		GuildID:          guildID,
-		ParentID:         parentID,
-		Kind:             kind,
-		Name:             name,
-		IsArchived:       isArchived,
-		IsLocked:         isLocked,
-		IsPrivateThread:  kind == "thread_private",
-		ThreadParentID:   threadParentID,
-		ArchiveTimestamp: archiveTimestamp,
-		RawJSON:          rawJSON,
+		ID:              id,
+		GuildID:         guildID,
+		ParentID:        parentID,
+		Kind:            kind,
+		Name:            name,
+		IsPrivateThread: kind == "thread_private",
+		ThreadParentID:  threadParentID,
+		RawJSON:         rawJSON,
 	}, true
 }
 
 func isThreadKind(kind string) bool {
-	return kind == "thread_announcement" || kind == "thread_public" || kind == "thread_private"
+	return kind == "thread_announcement" || kind == "thread_news" || kind == "thread_public" || kind == "thread_private"
 }
 
 func isPlaceholderChannelName(name, id string) bool {
@@ -199,7 +189,7 @@ func mergeChannelRecord(existing, incoming store.ChannelRecord) store.ChannelRec
 	if existing.ParentID != "" {
 		merged.ParentID = existing.ParentID
 	}
-	if merged.Kind == "" || merged.Kind == "desktop" || (isThreadKind(existing.Kind) && !isThreadKind(merged.Kind)) {
+	if merged.Kind == "" || merged.Kind == "unknown" || merged.Kind == "desktop" || (isThreadKind(existing.Kind) && !isThreadKind(merged.Kind)) {
 		merged.Kind = existing.Kind
 	}
 	if isPlaceholderChannelName(merged.Name, merged.ID) && !isPlaceholderChannelName(existing.Name, existing.ID) {
@@ -216,19 +206,7 @@ func mergeChannelRecord(existing, incoming store.ChannelRecord) store.ChannelRec
 	if isThreadKind(merged.Kind) && merged.ThreadParentID == "" && merged.ParentID != "" {
 		merged.ThreadParentID = merged.ParentID
 	}
-	if merged.Topic == "" {
-		merged.Topic = existing.Topic
-	}
-	if merged.Position == 0 {
-		merged.Position = existing.Position
-	}
-	if merged.ArchiveTimestamp == "" {
-		merged.ArchiveTimestamp = existing.ArchiveTimestamp
-	}
-	merged.IsNSFW = merged.IsNSFW || existing.IsNSFW
-	merged.IsArchived = merged.IsArchived || existing.IsArchived
-	merged.IsLocked = merged.IsLocked || existing.IsLocked
-	merged.IsPrivateThread = merged.IsPrivateThread || existing.IsPrivateThread
+	merged.IsPrivateThread = merged.Kind == "thread_private" || existing.IsPrivateThread
 	if merged.RawJSON == "" {
 		merged.RawJSON = existing.RawJSON
 	} else if merged.ParentID != "" {
@@ -244,21 +222,23 @@ func applyThreadHint(existing store.ChannelRecord, threadID, guildID string, hin
 			ID:             threadID,
 			GuildID:        guildID,
 			ParentID:       hint.parentID,
-			Kind:           "thread_public",
+			Kind:           "unknown",
 			Name:           name,
 			ThreadParentID: hint.parentID,
-			RawJSON:        channelRawJSON(map[string]any{"type": 11, "parent_id": hint.parentID}, threadID, guildID, name, "thread_public"),
+			RawJSON:        channelRawJSON(map[string]any{"parent_id": hint.parentID}, threadID, guildID, name, "unknown"),
 		}
 	}
 	updated := existing
 	if updated.GuildID == "" {
 		updated.GuildID = guildID
 	}
-	if updated.Kind == "" || updated.Kind == "desktop" {
-		updated.Kind = "thread_public"
+	if updated.Kind == "" {
+		updated.Kind = "unknown"
 	}
+	nameReplaced := false
 	if isPlaceholderChannelName(updated.Name, threadID) && hint.name != "" {
 		updated.Name = hint.name
+		nameReplaced = true
 	}
 	if updated.ParentID == "" {
 		if updated.ThreadParentID != "" {
@@ -267,7 +247,7 @@ func applyThreadHint(existing store.ChannelRecord, threadID, guildID string, hin
 			updated.ParentID = hint.parentID
 		}
 	}
-	if updated.ThreadParentID == "" && isThreadKind(updated.Kind) {
+	if updated.ThreadParentID == "" && (isThreadKind(updated.Kind) || updated.Kind == "unknown") {
 		if updated.ParentID != "" {
 			updated.ThreadParentID = updated.ParentID
 		} else {
@@ -280,6 +260,9 @@ func applyThreadHint(existing store.ChannelRecord, threadID, guildID string, hin
 		}
 		if updated.ParentID != "" {
 			updated.RawJSON = withRawField(updated.RawJSON, "parent_id", updated.ParentID)
+		}
+		if nameReplaced {
+			updated.RawJSON = withRawField(updated.RawJSON, "name", updated.Name)
 		}
 	}
 	return updated
@@ -670,7 +653,9 @@ func channelRawJSON(raw map[string]any, id, guildID, name, kind string) string {
 		"name":     name,
 		"kind":     kind,
 		"source":   "discord_desktop",
-		"type":     raw["type"],
+	}
+	if rawType, ok := raw["type"]; ok && rawType != nil {
+		payload["type"] = rawType
 	}
 	if parentID := stringField(raw, "parent_id"); looksSnowflake(parentID) {
 		payload["parent_id"] = parentID

@@ -195,7 +195,7 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 	}
 	for id := range snap.pendingChannels {
 		for _, key := range channelSources[id] {
-			pending[key] = append(pending[key], "channel:"+id)
+			pending[key] = append(pending[key], pendingChannelPrefix+id)
 		}
 	}
 	for key, ids := range pending {

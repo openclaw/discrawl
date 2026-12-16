@@ -49,8 +49,9 @@ const (
 )
 
 const (
-	fileStatusImported = "imported"
-	fileStatusSkipped  = "skipped"
+	fileStatusImported   = "imported"
+	fileStatusSkipped    = "skipped"
+	pendingChannelPrefix = "channel:"
 )
 
 func newScanTotals() scanTotals {
@@ -239,6 +240,7 @@ func mergeSnapshotContext(base snapshot, next snapshot) {
 	for id, ch := range next.channels {
 		base.channels[id] = mergeChannelRecord(base.channels[id], ch)
 		delete(base.pendingChannels, id)
+		delete(base.threadParents, id)
 	}
 	for id, ch := range next.pendingChannels {
 		if _, resolved := base.channels[id]; resolved {
@@ -470,22 +472,27 @@ func resolvePendingChannels(snap snapshot, channelLookup map[string]store.Channe
 }
 
 func reconcileThreads(snap snapshot, channelLookup map[string]store.ChannelRecord) {
+	for _, msg := range snap.messages {
+		if msg.Record.GuildID != "" && msg.Record.GuildID != DirectMessageGuildID && channelLookup[msg.Record.ChannelID].GuildID == "" {
+			collectChannelRoute(snap, msg.Record.ChannelID, msg.Record.GuildID)
+		}
+	}
 	resolvePendingChannels(snap, channelLookup)
 	for _, msg := range snap.messages {
 		if msg.Record.ChannelID == "" || msg.Record.ChannelID == msg.Record.ID {
 			continue
 		}
-		if ch, ok := snap.channels[msg.Record.ID]; ok && isThreadKind(ch.Kind) {
+		if ch, ok := snap.channels[msg.Record.ID]; ok && isThreadKind(ch.Kind) && (ch.ParentID == "" || ch.ThreadParentID == "") {
 			recordThreadParentHint(snap, msg.Record.ID, threadParentHint{
 				parentID: msg.Record.ChannelID,
 				guildID:  firstNonEmpty(msg.Record.GuildID, ch.GuildID),
 			})
-		} else if ch, ok := channelLookup[msg.Record.ID]; ok && isThreadKind(ch.Kind) {
+		} else if ch, ok := channelLookup[msg.Record.ID]; ok && isThreadKind(ch.Kind) && (ch.ParentID == "" || ch.ThreadParentID == "") {
 			recordThreadParentHint(snap, msg.Record.ID, threadParentHint{
 				parentID: msg.Record.ChannelID,
 				guildID:  firstNonEmpty(msg.Record.GuildID, ch.GuildID),
 			})
-		} else if ch, ok := snap.pendingChannels[msg.Record.ID]; ok && isThreadKind(ch.Kind) {
+		} else if ch, ok := snap.pendingChannels[msg.Record.ID]; ok && isThreadKind(ch.Kind) && (ch.ParentID == "" || ch.ThreadParentID == "") {
 			recordThreadParentHint(snap, msg.Record.ID, threadParentHint{
 				parentID: msg.Record.ChannelID,
 				guildID:  msg.Record.GuildID,
@@ -506,12 +513,17 @@ func reconcileThreads(snap snapshot, channelLookup map[string]store.ChannelRecor
 			continue
 		}
 		collectChannelRoute(snap, threadID, guildID)
+		_, inSnap := snap.channels[threadID]
+		_, inPending := snap.pendingChannels[threadID]
 		existing := mergeChannelRecord(channelLookup[threadID], snap.pendingChannels[threadID])
 		existing = mergeChannelRecord(existing, snap.channels[threadID])
 		updated := applyThreadHint(existing, threadID, guildID, hint)
 		delete(snap.pendingChannels, threadID)
-		snap.channels[threadID] = updated
-		channelLookup[threadID] = updated
+		delete(snap.threadParents, threadID)
+		if inSnap || inPending || updated != existing {
+			snap.channels[threadID] = updated
+			channelLookup[threadID] = updated
+		}
 	}
 	resolvePendingChannels(snap, channelLookup)
 }
