@@ -570,3 +570,40 @@ func TestFailureLedgerReportsClosedDatabaseErrors(t *testing.T) {
 	_, err := s.ListFailures(ctx, FailureListOptions{}, time.Now())
 	require.ErrorContains(t, err, "count unresolved failures")
 }
+
+func TestListFailuresOrdersOpenRowsBeforeLimiting(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, ctx)
+	defer func() { _ = s.Close() }()
+
+	for _, id := range []string{"first", "second", "older", "resolved"} {
+		ref := FailureRef{Operation: "sync", Source: "discord", MessageID: id}
+		require.NoError(t, s.RecordFailure(ctx, ref, errors.New("fixture")))
+		if id == "resolved" {
+			require.NoError(t, s.ResolveFailures(ctx, ref))
+		}
+	}
+	_, err := s.DB().ExecContext(ctx, `update failure_ledger set last_seen_at=case message_id
+ when 'resolved' then '2026-01-03T00:00:00Z'
+ when 'older' then '2026-01-01T00:00:00Z'
+ else '2026-01-02T00:00:00Z' end`)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		opts FailureListOptions
+		want []string
+	}{
+		{FailureListOptions{Limit: 2}, []string{"second", "first"}},
+		{FailureListOptions{IncludeResolved: true}, []string{"second", "first", "older", "resolved"}},
+	} {
+		report, err := s.ListFailures(ctx, tc.opts, time.Now())
+		require.NoError(t, err)
+		require.Equal(t, 3, report.UnresolvedCount)
+		var got []string
+		for _, row := range report.Failures {
+			got = append(got, row.MessageID)
+		}
+		require.Equal(t, tc.want, got)
+	}
+}

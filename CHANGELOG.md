@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Load recent unresolved failures in index order while keeping open failures first when including resolved entries.
 - Fix reachable HTTP and JSON vulnerabilities with Go 1.27.5 and x/net 0.64.0; retain the Go 1.27.0 minimum, WebSocket security pin, and SQLite compatibility versions.
 - Refresh compatible terminal, provider SDK, JSON, telemetry, and system dependencies.
 
