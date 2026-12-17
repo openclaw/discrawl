@@ -408,13 +408,17 @@ func (s *Store) ListFailures(ctx context.Context, opts FailureListOptions, gener
 	if err := s.db.QueryRowContext(ctx, `select count(*) from failure_ledger `+countWhere, countArgs...).Scan(&report.UnresolvedCount); err != nil {
 		return FailureReport{}, fmt.Errorf("count unresolved failures: %w", err)
 	}
+	order := "last_seen_at desc, failure_id desc"
+	if opts.IncludeResolved {
+		order = "(resolved_at is null) desc, " + order
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		select failure_id, operation, source, guild_id, channel_id, message_id,
 		       related_kind, related_id, error_class, error_message,
 		       first_seen_at, last_seen_at, retry_count, coalesce(resolved_at, ''), resolution_reason
 		from failure_ledger
 		`+where+`
-		order by (resolved_at is null) desc, last_seen_at desc, failure_id desc
+		order by `+order+`
 		limit ?`, append(args, opts.Limit)...)
 	if err != nil {
 		return FailureReport{}, fmt.Errorf("list failures: %w", err)
