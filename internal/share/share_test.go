@@ -148,6 +148,75 @@ func TestExportImportRestoresMediaFiles(t *testing.T) {
 	require.Equal(t, body, got)
 }
 
+func mediaExportFixture(t testing.TB, bodies [][]byte) (*store.Store, Options) {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := store.Open(t.Context(), filepath.Join(dir, "source.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	opts := Options{RepoPath: filepath.Join(dir, "repo"), CacheDir: filepath.Join(dir, "cache"), IncludeMedia: true}
+	attachments := make([]store.AttachmentRecord, len(bodies))
+	for i, body := range bodies {
+		id := strconv.Itoa(i)
+		name := "attachments/" + id + ".bin"
+		path, err := media.LocalPath(opts.CacheDir, name)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, body, 0o600))
+		sum := sha256.Sum256(body)
+		attachments[i] = store.AttachmentRecord{
+			AttachmentID: id, MessageID: "m1", GuildID: "g1", ChannelID: "c1",
+			Filename: id + ".bin", MediaPath: name, ContentSHA256: hex.EncodeToString(sum[:]),
+		}
+	}
+	require.NoError(t, s.UpsertMessages(t.Context(), []store.MessageMutation{{
+		Record: store.MessageRecord{
+			ID: "m1", GuildID: "g1", ChannelID: "c1", HasAttachments: true,
+			CreatedAt: "2026-01-02T03:04:05Z", RawJSON: "{}",
+		},
+		Attachments: attachments,
+	}}))
+	return s, opts
+}
+
+func TestExportMediaWritesIndependentGzipFiles(t *testing.T) {
+	bodies := [][]byte{bytes.Repeat([]byte("first"), 14000), nil, []byte("last")}
+	s, opts := mediaExportFixture(t, bodies)
+	manifest, err := exportMedia(t.Context(), s.DB(), opts, nil)
+	require.NoError(t, err)
+	require.NotNil(t, manifest)
+	require.Len(t, manifest.Files, len(bodies))
+	for i, body := range bodies {
+		var want bytes.Buffer
+		gz, err := gzip.NewWriterLevel(&want, gzip.BestCompression)
+		require.NoError(t, err)
+		_, err = gz.Write(body)
+		require.NoError(t, err)
+		require.NoError(t, gz.Close())
+
+		file := manifest.Files[i]
+		require.Equal(t, "media/attachments/"+strconv.Itoa(i)+".bin.gz", file.Path)
+		require.Equal(t, want.Bytes(), mustReadFile(t, filepath.Join(opts.RepoPath, file.Path)))
+		sum := sha256.Sum256(want.Bytes())
+		require.Equal(t, hex.EncodeToString(sum[:]), file.SHA256)
+		require.Equal(t, int64(want.Len()), file.Size)
+	}
+}
+
+func BenchmarkExportMedia(b *testing.B) {
+	bodies := make([][]byte, 100)
+	for i := range bodies {
+		bodies[i] = bytes.Repeat([]byte{byte(i)}, 4096)
+	}
+	s, opts := mediaExportFixture(b, bodies)
+	b.ReportAllocs()
+	for b.Loop() {
+		m, err := exportMedia(b.Context(), s.DB(), opts, nil)
+		require.NoError(b, err)
+		require.Len(b, m.Files, len(bodies))
+	}
+}
+
 func TestExportMigratesLegacyRawMediaFilesToGzip(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -393,7 +462,8 @@ func TestImportMediaSupportsCompressedManifestFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(sourceRaw, body, 0o600))
 	source, err := compressedMediaRepoPath(repo, mediaPath)
 	require.NoError(t, err)
-	require.NoError(t, copyGzipFile(source, sourceRaw))
+	var compressor mediaCompressor
+	require.NoError(t, compressor.copyFile(source, sourceRaw))
 	compressedHash, err := fileSHA256(source)
 	require.NoError(t, err)
 
@@ -565,7 +635,8 @@ func TestMediaCopyHashHelpers(t *testing.T) {
 	require.Error(t, copyFile(filepath.Join(dir, "other.bin"), filepath.Join(dir, "missing.bin")))
 
 	gzipTarget := filepath.Join(dir, "nested", "target.bin.gz")
-	require.NoError(t, copyGzipFile(gzipTarget, source))
+	var compressor mediaCompressor
+	require.NoError(t, compressor.copyFile(gzipTarget, source))
 	require.NotEqual(t, body, mustReadFile(t, gzipTarget))
 	gzipHash, err := gzipFileSHA256(gzipTarget)
 	require.NoError(t, err)
@@ -577,7 +648,7 @@ func TestMediaCopyHashHelpers(t *testing.T) {
 	require.Error(t, err)
 	_, err = gzipFileSHA256(filepath.Join(dir, "missing.gz"))
 	require.Error(t, err)
-	require.Error(t, copyGzipFile(filepath.Join(dir, "missing.gz"), filepath.Join(dir, "missing-source.bin")))
+	require.Error(t, compressor.copyFile(filepath.Join(dir, "missing.gz"), filepath.Join(dir, "missing-source.bin")))
 	require.Error(t, restoreGzipFile(filepath.Join(dir, "bad.bin"), source))
 	require.Error(t, restoreGzipFile(filepath.Join(dir, "bad.bin"), filepath.Join(dir, "missing.gz")))
 
