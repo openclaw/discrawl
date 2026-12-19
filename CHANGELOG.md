@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Give routine Go module and GitHub Actions updates a seven-day Dependabot cooldown.
+
 - Read Windows Credential Manager entries written as UTF-16, including credentials stored by Windows tools. Thanks @dependabot.
 - Reduce memory allocations when exporting snapshots with many cached attachments. Each file still has its own gzip stream and checksum.
 - Load recent unresolved failures in index order while keeping open failures first when including resolved entries.
