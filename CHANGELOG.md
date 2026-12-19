@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Give routine Go module and GitHub Actions updates a seven-day Dependabot cooldown.
+
 - Reduce memory allocations when exporting snapshots with many cached attachments. Each file still has its own gzip stream and checksum.
 - Load recent unresolved failures in index order while keeping open failures first when including resolved entries.
 - Fix reachable HTTP and JSON vulnerabilities with Go 1.27.5 and x/net 0.64.0; retain the Go 1.27.0 minimum, WebSocket security pin, and SQLite compatibility versions.
