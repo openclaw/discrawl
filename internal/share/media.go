@@ -39,6 +39,7 @@ func exportMedia(ctx context.Context, db *sql.DB, opts Options, filter *snapshot
 		return nil, fmt.Errorf("query media attachments: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var compressor mediaCompressor
 	manifest := &MediaManifest{}
 	seen := map[string]struct{}{}
 	for rows.Next() {
@@ -82,14 +83,14 @@ func exportMedia(ctx context.Context, db *sql.DB, opts Options, filter *snapshot
 		if err != nil {
 			return nil, err
 		}
-		if err := copyGzipFile(target, source); err != nil {
+		if err := compressor.copyFile(target, source); err != nil {
 			return nil, fmt.Errorf("compress media %s: %w", mediaPath, err)
 		}
-		hash, err := fileSHA256(target)
+		hash, err := fileSHA256WithBuffer(target, compressor.buf)
 		if err != nil {
 			return nil, err
 		}
-		sourceHash, err := fileSHA256(source)
+		sourceHash, err := fileSHA256WithBuffer(source, compressor.buf)
 		if err != nil {
 			return nil, err
 		}
@@ -267,22 +268,33 @@ func mediaSourcePath(repoPath, mediaPath string, compressed bool) (string, error
 	return media.RepoPath(repoPath, mediaPath)
 }
 
-func copyGzipFile(target, source string) error {
+type mediaCompressor struct {
+	gz  *gzip.Writer
+	buf []byte
+}
+
+func (c *mediaCompressor) copyFile(target, source string) error {
 	src, err := os.Open(source) // #nosec G304 -- source is constrained by media path helpers.
 	if err != nil {
 		return err
 	}
 	defer func() { _ = src.Close() }()
 	return writeAtomicFile(target, func(tmp *os.File) error {
-		gz, err := gzip.NewWriterLevel(tmp, gzip.BestCompression)
-		if err != nil {
+		if c.gz == nil {
+			gz, err := gzip.NewWriterLevel(tmp, gzip.BestCompression)
+			if err != nil {
+				return err
+			}
+			c.gz = gz
+			c.buf = make([]byte, 32*1024)
+		} else {
+			c.gz.Reset(tmp)
+		}
+		if err := copyMediaBytes(c.gz, src, c.buf); err != nil {
+			_ = c.gz.Close()
 			return err
 		}
-		if _, err := io.Copy(gz, src); err != nil {
-			_ = gz.Close()
-			return err
-		}
-		return gz.Close()
+		return c.gz.Close()
 	})
 }
 
@@ -302,14 +314,24 @@ func restoreGzipFile(target, source string) error {
 	})
 }
 
+func copyMediaBytes(dst io.Writer, src *os.File, buf []byte) error {
+	// Hide File.WriteTo so io.CopyBuffer actually uses the export buffer.
+	_, err := io.CopyBuffer(dst, struct{ io.Reader }{src}, buf)
+	return err
+}
+
 func fileSHA256(path string) (string, error) {
+	return fileSHA256WithBuffer(path, nil)
+}
+
+func fileSHA256WithBuffer(path string, buf []byte) (string, error) {
 	file, err := os.Open(path) // #nosec G304 -- callers pass confined repo/cache paths.
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
 	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
+	if err := copyMediaBytes(hasher, file, buf); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
