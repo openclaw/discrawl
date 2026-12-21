@@ -14,7 +14,25 @@ type fileFingerprint struct {
 	Size       int64  `json:"size"`
 	ModUnixNS  int64  `json:"mod_unix_ns"`
 	PendingIDs string `json:"pending_ids,omitempty"`
+	Routes     string `json:"routes,omitempty"`
 	Status     string `json:"status,omitempty"`
+}
+
+// Retain only the IDs needed for classification. A completed file can
+// supply the only route for messages that appear in a later import.
+func (f fileFingerprint) restoreRoutes(snap snapshot) {
+	if f.Routes == "" {
+		return
+	}
+	var routes map[string]channelRoute
+	if json.Unmarshal([]byte(f.Routes), &routes) != nil {
+		return
+	}
+	for id, route := range routes {
+		if looksSnowflake(id) && (route.Scope == DirectMessageGuildID || route.Scope == "" || looksSnowflake(route.Scope)) {
+			mergeRoute(snap.routes, id, route)
+		}
+	}
 }
 
 type scanState struct {
@@ -22,6 +40,13 @@ type scanState struct {
 	current  map[string]fileFingerprint
 	channels map[string]store.ChannelRecord
 	saved    map[string]fileFingerprint
+}
+
+func (s scanState) checkpoint(key string) fileFingerprint {
+	if current, ok := s.current[key]; ok {
+		return current
+	}
+	return s.previous[key]
 }
 
 func loadScanState(ctx context.Context, st *store.Store, opts Options) (scanState, error) {
@@ -54,20 +79,25 @@ func loadScanState(ctx context.Context, st *store.Store, opts Options) (scanStat
 		return state, err
 	}
 	for _, channel := range channels {
-		state.channels[channel.ID] = store.ChannelRecord{
-			ID:      channel.ID,
-			GuildID: channel.GuildID,
-			Kind:    channel.Kind,
-			Name:    channel.Name,
-		}
+		state.channels[channel.ID] = lookupChannel(channel)
 	}
 	return state, nil
 }
 
-// Both legacy indexes can certify unresolved files as imported. Recheck them
-// once, retaining the index so upgrade is not mistaken for first-import pruning.
+func lookupChannel(channel store.ChannelRow) store.ChannelRecord {
+	return store.ChannelRecord{
+		ID:              channel.ID,
+		GuildID:         channel.GuildID,
+		ParentID:        channel.ParentID,
+		Kind:            channel.Kind,
+		Name:            channel.Name,
+		IsPrivateThread: channel.IsPrivateThread,
+		ThreadParentID:  channel.ThreadParentID,
+	}
+}
+
 func loadLegacyFileIndex(ctx context.Context, st *store.Store) (map[string]fileFingerprint, error) {
-	for _, scope := range []string{wiretapFileIndexScopeV2, wiretapFileIndexScopeV1} {
+	for _, scope := range []string{wiretapFileIndexScopeV3, wiretapFileIndexScopeV2, wiretapFileIndexScopeV1} {
 		raw, err := st.GetSyncState(ctx, scope)
 		if err != nil {
 			return nil, err
@@ -77,7 +107,12 @@ func loadLegacyFileIndex(ctx context.Context, st *store.Store) (map[string]fileF
 			continue
 		}
 		for relKey, fingerprint := range legacy {
-			legacy[relKey] = skippedFingerprint(fingerprint)
+			if !isImportedFingerprint(fingerprint) && fingerprint.PendingIDs == "" {
+				continue
+			}
+			// An unchanged pending message list can still hide newly readable metadata.
+			fingerprint.Status = fileStatusRecheck
+			legacy[relKey] = fingerprint
 		}
 		return legacy, nil
 	}
@@ -97,6 +132,18 @@ func saveFileIndex(ctx context.Context, st *store.Store, index map[string]fileFi
 
 func sameFileFingerprint(a, b fileFingerprint) bool {
 	return a.Size == b.Size && a.ModUnixNS == b.ModUnixNS
+}
+
+func (s *snapshot) startFile(prior, current fileFingerprint) {
+	unchanged := sameFileFingerprint(prior, current)
+	s.recheck = unchanged && (prior.Status == fileStatusRecheck || prior.PendingIDs == "")
+	s.retryIDs = nil
+	if unchanged && !s.recheck {
+		s.retryIDs = make(map[string]bool)
+		for id := range strings.SplitSeq(prior.PendingIDs, ",") {
+			s.retryIDs[id] = true
+		}
+	}
 }
 
 func isImportedFingerprint(fingerprint fileFingerprint) bool {

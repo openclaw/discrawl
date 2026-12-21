@@ -108,12 +108,13 @@ type MentionEventRecord struct {
 }
 
 type MessageMutation struct {
-	Record      MessageRecord
-	EventType   string
-	PayloadJSON string
-	Options     WriteOptions
-	Attachments []AttachmentRecord
-	Mentions    []MentionEventRecord
+	Record        MessageRecord
+	EventType     string
+	PayloadJSON   string
+	EventPayloads []string `json:"-"`
+	Options       WriteOptions
+	Attachments   []AttachmentRecord
+	Mentions      []MentionEventRecord
 }
 
 type WriteOptions struct {
@@ -125,6 +126,7 @@ type WriteOptions struct {
 	PreserveNewer          bool
 	DeduplicateEvent       bool
 	DeduplicateObservation bool `json:"-"`
+	PreserveExisting       bool `json:"-"`
 }
 
 const deleteMessageFTSByRowIDSQL = `delete from message_fts where rowid = ?`
@@ -158,8 +160,8 @@ func (s *Store) upsertObservedGuild(ctx context.Context, guild GuildRecord, star
 	return tx.Commit()
 }
 
-func upsertGuildTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, guild GuildRecord, started time.Time, deduplicate bool) error {
-	receipt, err := recordEvidenceReceiptTx(ctx, tx, "guilds", guild, deduplicate, guild.ID)
+func upsertGuildTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, guild GuildRecord, started time.Time, cached bool) error {
+	receipt, err := recordEvidenceReceiptTx(ctx, tx, "guilds", guild, cached, guild.ID)
 	if err != nil {
 		return err
 	}
@@ -169,6 +171,11 @@ func upsertGuildTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, guild 
 		return err
 	}
 	exists := err == nil
+	// Desktop emits synthetic guild labels. Never overwrite a known guild
+	// or revive a provider tombstone from a cached message.
+	if exists && cached {
+		return nil
+	}
 	if exists && !started.IsZero() {
 		last, _, err := lastObservedTx(ctx, tx, "guilds", "id=?", guild.ID)
 		if err != nil {
@@ -318,22 +325,51 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 			return nil
 		}
 	}
-	if exists && !authoritative {
-		if stored.deleted != "" {
-			return nil
+	if exists && !authoritative && stored.deleted != "" {
+		return nil
+	}
+	// A cached observation cannot move an archived channel to another guild.
+	if exists && !authoritative && stored.guild != "" && stored.guild != channel.GuildID && channel.GuildID != DirectMessageGuildID {
+		return nil
+	}
+	var dm DMRouteStatus
+	if !authoritative && channel.GuildID == DirectMessageGuildID {
+		dm, err = cachedDMRoute(ctx, tx, channel.ID, stored.guild, stored.raw, exists)
+		if err != nil || !dm.Allowed {
+			return err
 		}
-		// Cached metadata may be stale or incomplete: it never replaces
-		// stored ancestry or a known kind, and only fills missing values.
+	}
+	if dm.Repair {
+		if err := moveChannelToDirectMessages(ctx, tx, channel.ID); err != nil {
+			return err
+		}
+	}
+	if exists && !authoritative && stored.guild == channel.GuildID {
 		if stored.parent != "" {
 			channel.ParentID = stored.parent
 		}
-		if stored.kind != "" && stored.kind != "unknown" {
-			channel.Kind = stored.kind
+		refineDM := stored.guild == DirectMessageGuildID && inferredDesktopChannel(stored.raw) && (channel.Kind == "group_dm" || channel.Kind == "dm")
+		if stored.kind != "" && stored.kind != "unknown" && !refineDM {
+			if (channel.ThreadParentID != "" || IsThreadKind(channel.Kind)) && !IsThreadKind(stored.kind) {
+				// Only a message-only Desktop placeholder can become a thread.
+				if stored.kind != "text" || !SyntheticDesktopText(stored.raw) {
+					return nil
+				}
+			} else {
+				if channel.Kind != stored.kind && IsThreadKind(stored.kind) {
+					channel.RawJSON = stored.raw
+				}
+				channel.Kind = stored.kind
+				channel.IsPrivateThread = stored.private != 0 || stored.kind == "thread_private"
+			}
 		}
-		// A sparse cached record cannot tell "not archived" from "unknown",
-		// so it never clears thread state or topic that a fuller source stored.
-		if channel.ThreadParentID == "" {
+		if stored.threadParent != "" {
 			channel.ThreadParentID = stored.threadParent
+			if stored.parent == "" {
+				channel.ParentID = stored.threadParent
+			}
+		} else if stored.parent != "" && IsThreadKind(channel.Kind) {
+			channel.ThreadParentID = stored.parent
 		}
 		if channel.Topic == "" {
 			channel.Topic = stored.topic
@@ -348,7 +384,35 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 		if channel.Position == 0 {
 			channel.Position = int(stored.position)
 		}
-		channel.RawJSON = fillMissingRawKeys(stored.raw, channel.RawJSON)
+		stored.mergeCachedMetadata(&channel)
+	}
+	// The starter can be in an earlier, already checkpointed cache batch.
+	if !authoritative && IsThreadKind(channel.Kind) && channel.ParentID == "" && channel.ThreadParentID == "" &&
+		channel.GuildID != "" && channel.GuildID != DirectMessageGuildID {
+		guild, parent, err := CachedThreadStarter(ctx, tx, channel.ID)
+		if err != nil {
+			return err
+		}
+		if guild == channel.GuildID {
+			channel.ParentID, channel.ThreadParentID = parent, parent
+		}
+	}
+	if !authoritative && channel.ParentID != "" && channel.GuildID != "" && stored.parent == "" && stored.threadParent == "" {
+		// A provider-owned channel may still have a Desktop-only parent.
+		// A later provider payload replaces this marker with its own ancestry.
+		if raw, ok := decodeRawObject(channel.RawJSON); ok && raw["source"] != "discord_desktop" {
+			raw["desktop_parent_id"] = channel.ParentID
+			raw["parent_id"] = channel.ParentID
+			channel.RawJSON = encodeRawObject(raw)
+		}
+		var conflict bool
+		if err := tx.QueryRowContext(ctx, "select exists(select 1 from channels where id=? and guild_id<>?)", channel.ParentID, channel.GuildID).Scan(&conflict); err != nil {
+			return err
+		}
+		if conflict {
+			channel.ParentID, channel.ThreadParentID = "", ""
+			channel.RawJSON = withoutDesktopParent(channel.RawJSON)
+		}
 	}
 	channel.ArchiveTimestamp = normalizeProviderTime(channel.ArchiveTimestamp)
 	merged, metrics := canonicalizeRaw(entityChannel, channel.RawJSON, stored.raw, channel.Kind)
@@ -376,7 +440,17 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 		if err = s.q.WithTx(tx).UpsertChannel(ctx, upsertChannelParams(channel, time.Now().UTC().Format(timeLayout))); err != nil {
 			return err
 		}
+		if channel.GuildID != "" && (!exists || stored.guild != channel.GuildID) {
+			if err := detachMismatchedDesktopChildren(ctx, tx, channel); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.ExecContext(ctx, `update channels set deleted_at=null,deletion_source=null where id=? and deleted_at is not null`, channel.ID); err != nil {
+			return err
+		}
+	}
+	if dm.Repair || (exists && !authoritative && stored.name != channel.Name) {
+		if err := refreshCachedChannelIndexes(ctx, tx, channel); err != nil {
 			return err
 		}
 	}
@@ -389,25 +463,143 @@ func (s *Store) upsertChannelTx(ctx context.Context, tx *sql.Tx, channel Channel
 	return recordObservedTx(ctx, tx, "channels", changed, channel.ID)
 }
 
-// fillMissingRawKeys keeps a stored provider payload (from bot sync or tail)
-// and adds only the keys a cached payload has that the stored one lacks. The
-// cached source marker is not copied onto a payload from another source.
-func fillMissingRawKeys(stored, cached string) string {
-	base, ok := decodeRawObject(stored)
-	if !ok || base["source"] == "discord_desktop" {
-		// A payload the Desktop cache wrote itself refreshes as before.
-		return cached
+// A placeholder created from an old message link cannot establish the
+// ownership of another channel.
+func (s *Store) CachedChannelGuild(ctx context.Context, id string) (string, error) {
+	var guild, raw string
+	var deleted bool
+	err := s.db.QueryRowContext(ctx, "select guild_id,raw_json,deleted_at is not null from channels where id=?", id).Scan(&guild, &raw, &deleted)
+	// A tombstone is a known policy skip, not a reason to retry the file.
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
 	}
-	extra, ok := decodeRawObject(cached)
+	if !deleted && inferredDesktopChannel(raw) {
+		payload, _ := decodeRawObject(raw)
+		if payload["route_guild_id"] != guild {
+			return "", nil
+		}
+	}
+	return guild, err
+}
+
+func CachedThreadStarter(ctx context.Context, db storedb.DBTX, id string) (guild, parent string, err error) {
+	err = db.QueryRowContext(ctx, `select m.guild_id,m.channel_id from messages m
+		join channels c on c.id=m.channel_id and c.guild_id=m.guild_id
+		where m.id=? and m.channel_id<>m.id and m.guild_id<>?
+		and m.deleted_at is null and c.deleted_at is null`, id, DirectMessageGuildID).Scan(&guild, &parent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return guild, parent, err
+}
+
+func withoutDesktopParent(payload string) string {
+	raw, ok := decodeRawObject(payload)
+	if !ok || (raw["source"] != "discord_desktop" && raw["desktop_parent_id"] == nil) {
+		return payload
+	}
+	delete(raw, "desktop_parent_id")
+	delete(raw, "parent_id")
+	return encodeRawObject(raw)
+}
+
+// A later batch can establish the parent's guild after the child was
+// checkpointed. Never detach authoritative provider ancestry.
+func detachMismatchedDesktopChildren(ctx context.Context, tx *sql.Tx, parent ChannelRecord) error {
+	rows, err := tx.QueryContext(ctx, "select id,raw_json from channels where parent_id=? and guild_id<>?", parent.ID, parent.GuildID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	children := map[string]string{}
+	for rows.Next() {
+		var id, payload string
+		if err := rows.Scan(&id, &payload); err != nil {
+			return err
+		}
+		if raw, ok := decodeRawObject(payload); ok && (raw["source"] == "discord_desktop" || raw["desktop_parent_id"] == parent.ID) {
+			children[id] = payload
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, raw := range children {
+		if err := retainLegacyRawTx(ctx, tx, "channels", raw, id); err != nil {
+			return err
+		}
+		if err := invalidateChannelScope(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "update channels set parent_id=null,thread_parent_id=null,raw_json=? where id=?", withoutDesktopParent(raw), id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Thread metadata can arrive after its messages were checkpointed. Update
+// the channel projections even in indexes whose tokenizer is now disabled.
+func refreshCachedChannelIndexes(ctx context.Context, tx *sql.Tx, channel ChannelRecord) error {
+	for _, table := range []string{"message_fts", "message_fts_ko", "message_fts_ja", "message_fts_zh", "message_fts_ar"} {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "select exists(select 1 from sqlite_schema where name=?)", table).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "update "+table+` set channel_name=?,
+			guild_id=(select m.guild_id from messages m where m.id=message_id)
+			where channel_id=? and rowid in (select cast(id as integer) from messages where channel_id=?)`, channel.Name, channel.ID, channel.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func SyntheticDesktopText(payload string) bool {
+	raw, ok := decodeRawObject(payload)
+	return ok && raw["source"] == "discord_desktop" && raw["type"] == nil
+}
+
+// Keep stored provider fields and never transfer the Desktop source marker.
+func (s storedChannel) mergeCachedMetadata(channel *ChannelRecord) {
+	base, ok := decodeRawObject(s.raw)
 	if !ok {
-		return stored
+		return
+	}
+	desktop := base["source"] == "discord_desktop"
+	if !desktop {
+		if name, _ := base["name"].(string); name != "" && s.name != "" {
+			channel.Name = s.name
+		}
+		// A provider's explicit null category differs from omitted metadata.
+		if parent, known := base["parent_id"]; known && parent == nil && s.parent == "" && !IsThreadKind(s.kind) {
+			channel.ParentID = ""
+		}
+	}
+	extra, ok := decodeRawObject(channel.RawJSON)
+	if !ok {
+		channel.RawJSON = s.raw
+		return
+	}
+	if desktop {
+		if base["kind"] != nil && extra["kind"] == nil && extra["type"] == nil {
+			channel.RawJSON = s.raw
+		} else if base["type"] != nil && extra["type"] == nil {
+			extra["type"] = base["type"]
+			extra["kind"] = s.kind
+			channel.RawJSON = encodeRawObject(extra)
+		}
+		return
 	}
 	for key, value := range extra {
 		if _, present := base[key]; !present && key != "source" {
 			base[key] = value
 		}
 	}
-	return encodeRawObject(base)
+	channel.RawJSON = encodeRawObject(base)
 }
 
 type storedChannel struct {
@@ -622,9 +814,25 @@ func (s *Store) UpsertMessages(ctx context.Context, messages []MessageMutation) 
 		if err := requireMessageScope(ctx, tx, message.Record, message.Options.ScopePolicy); err != nil {
 			return err
 		}
+		preserve := false
+		if message.Options.PreserveExisting {
+			stored, err := qtx.GetMessageRevision(ctx, message.Record.ID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			preserve = err == nil && (stored.DeletedAt != "" || normalizeStoredTime(message.Record.EditedAt) <= normalizeStoredTime(stored.EditedAt))
+		}
+		// A formerly unclassified message can be a first cache observation
+		// even when another source already stored the same revision.
 		receipt, err := recordEvidenceReceiptTx(ctx, tx, "messages", message, message.Options.DeduplicateObservation, message.Record.ID)
 		if err != nil {
 			return err
+		}
+		if preserve {
+			if err := appendMutationEventTx(ctx, qtx, message); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := prepareTextMutation(ctx, tx, &message); err != nil {
 			return err
@@ -647,7 +855,7 @@ func (s *Store) UpsertMessages(ctx context.Context, messages []MessageMutation) 
 		if err != nil {
 			return err
 		}
-		attachmentsChanged, err := applyAttachmentsTx(ctx, tx, qtx, message.Record.ID, message.Attachments, message.Options.DeduplicateObservation)
+		attachmentsChanged, err := applyAttachmentsTx(ctx, tx, qtx, message)
 		if err != nil {
 			return err
 		}
@@ -683,23 +891,27 @@ func appendMutationEventTx(ctx context.Context, qtx *storedb.Queries, message Me
 	if !message.Options.AppendEvent || message.EventType == "" {
 		return nil
 	}
-	if message.Options.DeduplicateEvent {
-		exists, err := qtx.MessageEventExists(ctx, storedb.MessageEventExistsParams{
-			MessageID: message.Record.ID, EventType: message.EventType, PayloadJson: message.PayloadJSON,
-		})
-		if err != nil || exists {
+	payloads := message.EventPayloads
+	if len(payloads) == 0 {
+		payloads = []string{message.PayloadJSON}
+	}
+	for _, payload := range payloads {
+		if message.Options.DeduplicateEvent {
+			exists, err := qtx.MessageEventExists(ctx, storedb.MessageEventExistsParams{
+				MessageID: message.Record.ID, EventType: message.EventType, PayloadJson: payload,
+			})
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+		}
+		if err := appendEventTx(ctx, qtx, message.Record.GuildID, message.Record.ChannelID, message.Record.ID, message.EventType, payload); err != nil {
 			return err
 		}
 	}
-	return appendEventTx(
-		ctx,
-		qtx,
-		message.Record.GuildID,
-		message.Record.ChannelID,
-		message.Record.ID,
-		message.EventType,
-		message.PayloadJSON,
-	)
+	return nil
 }
 
 func keepStoredMessage(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, message MessageRecord, started time.Time) (bool, error) {
@@ -1038,7 +1250,8 @@ func appendEventTx(ctx context.Context, q *storedb.Queries, guildID, channelID, 
 // text_succeeded_at are check fields: an extraction attempt that changes no
 // content is recorded in entity_checks ('attachment_text') and leaves the row
 // untouched. Retained text history is unchanged.
-func applyAttachmentsTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, messageID string, attachments []AttachmentRecord, deduplicate bool) (bool, error) {
+func applyAttachmentsTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, message MessageMutation) (bool, error) {
+	messageID, attachments := message.Record.ID, message.Attachments
 	if err := retainAttachmentText(ctx, tx, messageID); err != nil {
 		return false, err
 	}
@@ -1065,7 +1278,7 @@ func applyAttachmentsTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, m
 	}
 	now := time.Now().UTC().Format(timeLayout)
 	for _, attachment := range attachments {
-		if _, err := recordEvidenceReceiptTx(ctx, tx, "message_attachments", attachment, deduplicate, attachment.AttachmentID); err != nil {
+		if _, err := recordEvidenceReceiptTx(ctx, tx, "message_attachments", attachment, message.Options.DeduplicateObservation, attachment.AttachmentID); err != nil {
 			return false, err
 		}
 		if media, ok := existing[attachment.AttachmentID]; ok && attachment.MediaPath == "" {
@@ -1079,7 +1292,8 @@ func applyAttachmentsTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, m
 		if attachment.TextStatus == "" {
 			attachment.TextStatus = "unknown"
 		}
-		same, err := sameStoredAttachmentTx(ctx, tx, attachment)
+		attempted := attachment.TextAttemptedAt != ""
+		same, err := reconcileAttachmentTx(ctx, tx, &attachment, message.EventType == "wiretap")
 		if err != nil {
 			return false, err
 		}
@@ -1092,7 +1306,7 @@ func applyAttachmentsTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, m
 			}
 			changed = true
 		}
-		if attachment.TextAttemptedAt != "" {
+		if attempted {
 			if err := recordCheckTx(ctx, tx, "message_attachments", checkAttachmentText, normalizeStoredTime(attachment.TextAttemptedAt), normalizeStoredTime(attachment.TextSucceededAt), attachment.TextStatus, attachment.AttachmentID); err != nil {
 				return false, err
 			}
@@ -1101,18 +1315,22 @@ func applyAttachmentsTx(ctx context.Context, tx *sql.Tx, qtx *storedb.Queries, m
 	return changed, nil
 }
 
-// sameStoredAttachmentTx compares every content column the writer sets,
-// using the upsert's own merge rules for media columns.
-func sameStoredAttachmentTx(ctx context.Context, tx *sql.Tx, a AttachmentRecord) (bool, error) {
+func reconcileAttachmentTx(ctx context.Context, tx *sql.Tx, a *AttachmentRecord, fromDesktop bool) (bool, error) {
 	var messageID, guildID, channelID, authorID, filename, contentType, url, proxyURL, text, mediaPath, sha, fetchedAt, fetchStatus, fetchError, textStatus, textError string
 	var size, contentSize int64
-	err := tx.QueryRowContext(ctx, `select message_id,guild_id,channel_id,coalesce(author_id,''),filename,coalesce(content_type,''),size,coalesce(url,''),coalesce(proxy_url,''),text_content,coalesce(media_path,''),coalesce(content_sha256,''),content_size,coalesce(fetched_at,''),fetch_status,fetch_error,text_status,text_error from message_attachments where attachment_id=?`, a.AttachmentID).
-		Scan(&messageID, &guildID, &channelID, &authorID, &filename, &contentType, &size, &url, &proxyURL, &text, &mediaPath, &sha, &contentSize, &fetchedAt, &fetchStatus, &fetchError, &textStatus, &textError)
+	var attemptedAt, succeededAt string
+	err := tx.QueryRowContext(ctx, `select message_id,guild_id,channel_id,coalesce(author_id,''),filename,coalesce(content_type,''),size,coalesce(url,''),coalesce(proxy_url,''),text_content,coalesce(media_path,''),coalesce(content_sha256,''),content_size,coalesce(fetched_at,''),fetch_status,fetch_error,text_status,text_error,coalesce(text_attempted_at,''),coalesce(text_succeeded_at,'') from message_attachments where attachment_id=?`, a.AttachmentID).
+		Scan(&messageID, &guildID, &channelID, &authorID, &filename, &contentType, &size, &url, &proxyURL, &text, &mediaPath, &sha, &contentSize, &fetchedAt, &fetchStatus, &fetchError, &textStatus, &textError, &attemptedAt, &succeededAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	// Desktop observations carry no extraction result, even when a CDN URL changes.
+	if fromDesktop && a.MessageID == messageID && a.Filename == filename && a.Size == size && a.TextStatus == "unknown" && a.TextContent == "" {
+		a.TextContent, a.TextStatus, a.TextError = text, textStatus, textError
+		a.TextAttemptedAt, a.TextSucceededAt = attemptedAt, succeededAt
 	}
 	effective := func(incoming, stored string) string {
 		if incoming != "" {
@@ -1410,6 +1628,15 @@ func nullString(v string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: v, Valid: true}
+}
+
+func IsThreadKind(kind string) bool {
+	switch kind {
+	case "thread_public", "thread_private", "thread_news", "thread_announcement":
+		return true
+	default:
+		return false
+	}
 }
 
 func upsertChannelParams(channel ChannelRecord, now string) storedb.UpsertChannelParams {

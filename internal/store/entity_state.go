@@ -273,10 +273,12 @@ func recordEvidenceTx(ctx context.Context, tx *sql.Tx, table string, value any, 
 // Compare only the latest real receipt, not every seen hash: A→B→A is
 // a transition. This option is for replayable cache inputs, not live checks.
 func recordEvidenceReceiptTx(ctx context.Context, tx *sql.Tx, table string, value any, deduplicate bool, rowKey ...any) (bool, error) {
+	replay := false
 	// WriteOptions are local execution policy, not source evidence. Keep the
 	// request start as a narrow check rather than duplicating the entire
 	// unchanged message body for each repair's different start time.
 	if mutation, ok := value.(MessageMutation); ok {
+		replay = mutation.Options.PreserveExisting
 		if started := mutation.Options.ObservationStartedAt; !started.IsZero() {
 			if err := recordCheckTx(ctx, tx, table, "observation_started", started.UTC().Format(timeLayout), "", "requested", rowKey...); err != nil {
 				return false, err
@@ -291,7 +293,21 @@ func recordEvidenceReceiptTx(ctx context.Context, tx *sql.Tx, table string, valu
 	}
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
-	if deduplicate {
+	if deduplicate && replay {
+		// A partial cache file may have deferred the event while another
+		// source wrote a newer receipt. The current channel label is a search
+		// projection, so a rename does not make the observation new.
+		var seen bool
+		args := append([]any{table}, rowKey...)
+		args = append(args, hash, string(body))
+		err := tx.QueryRowContext(ctx, `select exists(select 1 from entity_observations o
+			join entity_evidence e using(evidence_hash)
+			where o.table_name=? and o.row_key=json_array(`+placeholders(len(rowKey))+`) and o.observed_at <> 'legacy'
+			and (o.evidence_hash=? or json_remove(e.payload_json,'$.Record.ChannelName')=json_remove(?,'$.Record.ChannelName')))`, args...).Scan(&seen)
+		if err != nil || seen {
+			return false, err
+		}
+	} else if deduplicate {
 		var latest string
 		err := tx.QueryRowContext(ctx, `select evidence_hash from entity_observations
 			where table_name=? and row_key=json_array(`+placeholders(len(rowKey))+`) and observed_at <> 'legacy'

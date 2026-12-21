@@ -42,7 +42,7 @@ func TestFileIndexSharedAcrossScanModes(t *testing.T) {
 
 func TestSnapshotCopyHelpers(t *testing.T) {
 	base := newSnapshot()
-	base.routes["111111111111111121"] = "999999999999999996"
+	collectChannelRoute(base, "111111111111111121", "999999999999999996")
 	base.userLabels["222222222222222232"] = userLabel{Name: "Alice"}
 	base.channels["111111111111111121"] = store.ChannelRecord{ID: "111111111111111121", GuildID: "999999999999999996", Name: "general"}
 
@@ -52,12 +52,12 @@ func TestSnapshotCopyHelpers(t *testing.T) {
 	require.Empty(t, snap.channels)
 
 	next := newSnapshot()
-	next.routes["111111111111111122"] = "999999999999999996"
+	collectChannelRoute(next, "111111111111111122", "999999999999999996")
 	next.userLabels["222222222222222233"] = userLabel{Name: "Bob"}
 	next.channels["111111111111111122"] = store.ChannelRecord{ID: "111111111111111122", GuildID: "999999999999999996", Name: "random"}
 	mergeSnapshotContext(base, next)
 
-	require.Equal(t, "999999999999999996", base.routes["111111111111111122"])
+	require.Equal(t, "999999999999999996", base.routes["111111111111111122"].Scope)
 	require.Equal(t, "Bob", base.userLabels["222222222222222233"].Name)
 	require.Equal(t, "random", base.channels["111111111111111122"].Name)
 
@@ -191,7 +191,7 @@ func TestRouteHintCollectionBranches(t *testing.T) {
 		{relPath: "route"},
 	}, snap)
 	require.NoError(t, err)
-	require.Equal(t, "123456789012", snap.routes["111111111111111121"])
+	require.Equal(t, "123456789012", snap.routes["111111111111111121"].Scope)
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()

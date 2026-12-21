@@ -416,7 +416,7 @@ func bytesf(format string, args ...any) []byte {
 
 // Upgrades must re-evaluate ambiguous checkpoints without replaying history.
 func TestImportMigratesLegacyFileIndexWithoutReplayingEvents(t *testing.T) {
-	for _, legacy := range []string{wiretapFileIndexScopeV1, wiretapFileIndexScopeV2} {
+	for _, legacy := range []string{wiretapFileIndexScopeV1, wiretapFileIndexScopeV2, wiretapFileIndexScopeV3} {
 		t.Run(legacy, func(t *testing.T) {
 			ctx, st, dir := replayStore(t)
 			known := "https://discord.com/channels/" + replayGuild + "/" + replayChannel + "\n"

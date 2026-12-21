@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover thread parents and private-thread flags from cached Discord Desktop data during `wiretap` and retain extracted attachment text during the upgrade scan. Thanks @vkehfdl1.
+- Ignore message-body links when identifying cached conversations and correct inferred guild assignments when Desktop confirms a DM. Retain existing guild names and icons during import.
 - Give routine Go module and GitHub Actions updates a seven-day Dependabot cooldown.
 
 - Read Windows Credential Manager entries written as UTF-16, including credentials stored by Windows tools. Thanks @dependabot.
