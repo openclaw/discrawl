@@ -1,16 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.24.0 - 2026-12-21
+
+**Highlights:** Recover missing Discord threads from the Desktop cache, correct misclassified DMs, and fix HTTP and JSON security vulnerabilities.
 
 - Recover thread parents and private-thread flags from cached Discord Desktop data during `wiretap` and retain extracted attachment text during the upgrade scan. Thanks @vkehfdl1.
 - Ignore message-body links when identifying cached conversations and correct inferred guild assignments when Desktop confirms a DM. Retain existing guild names and icons during import.
-- Give routine Go module and GitHub Actions updates a seven-day Dependabot cooldown.
-
+- Fix reachable HTTP and JSON vulnerabilities with Go 1.27.5 and x/net 0.64.0; retain the Go 1.27.0 minimum, WebSocket security pin, and SQLite compatibility versions.
 - Read Windows Credential Manager entries written as UTF-16, including credentials stored by Windows tools. Thanks @dependabot.
 - Reduce memory allocations when exporting snapshots with many cached attachments. Each file still has its own gzip stream and checksum.
 - Load recent unresolved failures in index order while keeping open failures first when including resolved entries.
-- Fix reachable HTTP and JSON vulnerabilities with Go 1.27.5 and x/net 0.64.0; retain the Go 1.27.0 minimum, WebSocket security pin, and SQLite compatibility versions.
 - Refresh compatible terminal, provider SDK, JSON, telemetry, and system dependencies.
+- Give routine Go module and GitHub Actions updates a seven-day Dependabot cooldown.
 
 ## 0.23.0 - 2026-12-09
 
