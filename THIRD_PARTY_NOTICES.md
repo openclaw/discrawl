@@ -4,16 +4,15 @@
 
 The separately built `tools/discrawl-kiwi` helper depends on:
 
-- [Kiwi](https://github.com/bab2min/Kiwi), copyright Minchul Lee,
-  licensed under GNU LGPL 2.1 or later.
+- [Kiwi 0.26.0](https://github.com/bab2min/Kiwi/blob/v0.26.0/LICENSE), copyright Minchul Lee,
+  licensed under Apache 2.0.
 - [github.com/codingpot/kiwigo](https://github.com/codingpot/kiwigo), a Go
   binding for Kiwi, licensed under GNU LGPL 2.1.
 
 These dependencies are optional and are not linked into the default Discrawl
-binary. Distributors who provide the helper or Kiwi native binaries must
-satisfy their applicable LGPL notice, source-access, and relinking
-requirements. Kiwi's full license text is available from its source
-repository and the GNU project:
+binary. Distributors must preserve the applicable notices and satisfy
+the binding's LGPL source-access and relinking requirements. The GNU
+project publishes the full LGPL text at
 
 https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
 

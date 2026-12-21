@@ -735,7 +735,7 @@ func newStubEmbeddingServer(t *testing.T) *httptest.Server {
 			data = append(data, map[string]any{"index": index, "embedding": stubEmbeddingVector})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"model": zeroResultStubEmbedModel, "data": data})
+		writeTestJSON(t, w, map[string]any{"model": zeroResultStubEmbedModel, "data": data})
 	}))
 	t.Cleanup(server.Close)
 	return server

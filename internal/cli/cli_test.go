@@ -38,6 +38,11 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
+func writeTestJSON(t *testing.T, w http.ResponseWriter, value any) {
+	t.Helper()
+	assert.NoError(t, json.NewEncoder(w).Encode(value))
+}
+
 type cliRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f cliRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -1469,7 +1474,7 @@ func TestCloudSearchAndMessagesUseRemoteWithoutLocalDB(t *testing.T) {
 		seen[body.Name] = true
 		assert.Equal(t, "openclaw/discord", body.Archive)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(crawlremote.QueryResult{
+		writeTestJSON(t, w, crawlremote.QueryResult{
 			Values: []map[string]any{{
 				"message_id":      "m1",
 				"guild_id":        "g1",
@@ -1615,7 +1620,7 @@ func TestRemoteLoginStoresKeyringToken(t *testing.T) {
 				return
 			}
 			pollSecretHash = body.PollSecretHash
-			_ = json.NewEncoder(w).Encode(crawlremote.LoginStartResult{LoginID: "login-1", URL: server.URL + "/authorize"})
+			writeTestJSON(t, w, crawlremote.LoginStartResult{LoginID: "login-1", URL: server.URL + "/authorize"})
 		case "/v1/auth/github/poll":
 			var body crawlremote.LoginPollRequest
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -1624,10 +1629,10 @@ func TestRemoteLoginStoresKeyringToken(t *testing.T) {
 			}
 			assert.Equal(t, "login-1", body.LoginID)
 			pollSecret = body.PollSecret
-			_ = json.NewEncoder(w).Encode(crawlremote.LoginPollResult{Status: "complete", Token: "session-token", Org: "openclaw", Login: "alice"})
+			writeTestJSON(t, w, crawlremote.LoginPollResult{Status: "complete", Token: "session-token", Org: "openclaw", Login: "alice"})
 		case "/v1/whoami":
 			assert.Equal(t, "Bearer session-token", req.Header.Get("Authorization"))
-			_ = json.NewEncoder(w).Encode(crawlremote.Identity{Owner: "openclaw", Org: "openclaw", Login: "alice", Auth: "github"})
+			writeTestJSON(t, w, crawlremote.Identity{Owner: "openclaw", Org: "openclaw", Login: "alice", Auth: "github"})
 		default:
 			http.NotFound(w, req)
 		}
@@ -1680,10 +1685,10 @@ func TestRemoteLoginWithGitHubTokenEnvStoresKeyringToken(t *testing.T) {
 				return
 			}
 			sawToken = body.Token
-			_ = json.NewEncoder(w).Encode(crawlremote.LoginPollResult{Status: "complete", Token: "session-token", Org: "openclaw", Login: "alice"})
+			writeTestJSON(t, w, crawlremote.LoginPollResult{Status: "complete", Token: "session-token", Org: "openclaw", Login: "alice"})
 		case "/v1/whoami":
 			assert.Equal(t, "Bearer session-token", req.Header.Get("Authorization"))
-			_ = json.NewEncoder(w).Encode(crawlremote.Identity{Owner: "openclaw", Org: "openclaw", Login: "alice", Auth: "github"})
+			writeTestJSON(t, w, crawlremote.Identity{Owner: "openclaw", Org: "openclaw", Login: "alice", Auth: "github"})
 		default:
 			http.NotFound(w, req)
 		}
@@ -1748,7 +1753,7 @@ func TestCloudPublishSendsNonDMRows(t *testing.T) {
 				assert.NotEmpty(t, req.Header.Get("X-Crawl-Content-Sha256"))
 				assert.True(t, bytes.HasPrefix(payload, []byte{0x1f, 0x8b}), "sqlite bundle part should be gzip")
 				sqliteBundlePart = append(sqliteBundlePart[:0], payload...)
-				_ = json.NewEncoder(w).Encode(crawlremote.SQLiteUploadResult{
+				writeTestJSON(t, w, crawlremote.SQLiteUploadResult{
 					App:      "discrawl",
 					Archive:  "discrawl/openclaw",
 					Complete: false,
@@ -1810,7 +1815,7 @@ func TestCloudPublishSendsNonDMRows(t *testing.T) {
 					return
 				}
 				assert.Equal(t, 4, tableCount)
-				_ = json.NewEncoder(w).Encode(crawlremote.SQLiteBundleUploadResult{
+				writeTestJSON(t, w, crawlremote.SQLiteBundleUploadResult{
 					App:      "discrawl",
 					Archive:  "discrawl/openclaw",
 					Complete: true,
@@ -1839,7 +1844,7 @@ func TestCloudPublishSendsNonDMRows(t *testing.T) {
 		}
 		seenTables[body.Table] = body
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(crawlremote.IngestResult{Table: body.Table, RowsAccepted: int64(len(body.Rows)), Complete: body.Final})
+		writeTestJSON(t, w, crawlremote.IngestResult{Table: body.Table, RowsAccepted: int64(len(body.Rows)), Complete: body.Final})
 	}))
 	defer server.Close()
 
@@ -1899,7 +1904,7 @@ func TestCloudPublishSQLiteOnlySkipsD1Ingest(t *testing.T) {
 		case "bundle-part":
 			sawSQLitePart = true
 			assert.True(t, bytes.HasPrefix(payload, []byte{0x1f, 0x8b}), "sqlite bundle part should be gzip")
-			_ = json.NewEncoder(w).Encode(crawlremote.SQLiteUploadResult{
+			writeTestJSON(t, w, crawlremote.SQLiteUploadResult{
 				App:      "discrawl",
 				Archive:  "discrawl/openclaw",
 				Complete: false,
@@ -1914,7 +1919,7 @@ func TestCloudPublishSQLiteOnlySkipsD1Ingest(t *testing.T) {
 				return
 			}
 			assert.Equal(t, int64(1), manifest.Counts["messages"])
-			_ = json.NewEncoder(w).Encode(crawlremote.SQLiteBundleUploadResult{
+			writeTestJSON(t, w, crawlremote.SQLiteBundleUploadResult{
 				App:      "discrawl",
 				Archive:  "discrawl/openclaw",
 				Complete: true,

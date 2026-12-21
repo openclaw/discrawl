@@ -13,6 +13,13 @@ import (
 	"github.com/openclaw/discrawl/internal/acquisition"
 )
 
+func writeResponse(t *testing.T, w http.ResponseWriter, value any) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		t.Errorf("writing test response: %v", err)
+	}
+}
+
 func TestClientRejectsUntrustedStateAndDoesNotRedirectPublisher(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
@@ -99,7 +106,7 @@ func TestClientRejectsUnboundRunLookupAndPageReceipts(t *testing.T) {
 		}, acquisition.Receipt{RunID: "run", PageID: "page", Revision: 5, Sequence: 21, SHA256: strings.Repeat("0", 64)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(tc.response) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeResponse(t, w, tc.response) }))
 			defer server.Close()
 			c, err := acquisition.NewClient(server.URL, "fixture", "publisher")
 			if err != nil {

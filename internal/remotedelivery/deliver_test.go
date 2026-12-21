@@ -86,7 +86,9 @@ func newDeliveryPeer(t *testing.T) (*deliveryPeer, *httptest.Server) {
 		if p.after != nil && p.after(w, receipt) {
 			return
 		}
-		_ = json.NewEncoder(w).Encode(receipt)
+		if err := json.NewEncoder(w).Encode(receipt); err != nil {
+			t.Errorf("writing test receipt: %v", err)
+		}
 	}))
 	t.Cleanup(server.Close)
 	return p, server

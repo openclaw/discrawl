@@ -47,7 +47,7 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.14.0
+          version: v2.16.0
 
       - name: Install analyzers
         run: |
@@ -137,12 +137,12 @@ jobs:
           set -euo pipefail
           output="$(./bin/discrawl help)"
           printf '%s\n' "$output"
-          printf '%s' "$output" | grep -q "metadata"
-          printf '%s' "$output" | grep -q "tui"
+          grep -q "metadata" <<< "$output"
+          grep -q "tui" <<< "$output"
           test -n "$(./bin/discrawl --version)"
-          ./bin/discrawl metadata --json | grep -q '"schema_version"'
-          ./bin/discrawl status --json | grep -q '"databases"'
-          ./bin/discrawl tui --json | grep -q '^\['
+          ./bin/discrawl metadata --json | grep '"schema_version"' > /dev/null
+          ./bin/discrawl status --json | grep '"databases"' > /dev/null
+          ./bin/discrawl tui --json | grep '^\[' > /dev/null
 
   native-smoke:
     env:
@@ -228,7 +228,7 @@ jobs:
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: v2.20.2
+          version: v2.20.6
           args: release --snapshot --clean --skip=publish
 
   linux-helpers:
@@ -262,7 +262,7 @@ jobs:
         working-directory: tools/discrawl-zh
         run: go test -count=1 ./...
 
-      - name: Install Kiwi 0.24.0
+      - name: Install Kiwi
         working-directory: tools/discrawl-kiwi
         run: bash install-kiwi.sh
 
@@ -286,7 +286,7 @@ jobs:
           go-version-file: tools/discrawl-kiwi/go.mod
           cache-dependency-path: tools/discrawl-kiwi/go.sum
 
-      - name: Install Kiwi 0.24.0
+      - name: Install Kiwi
         working-directory: tools/discrawl-kiwi
         run: bash install-kiwi.sh
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	discordclient "github.com/openclaw/discrawl/internal/discord"
@@ -2059,11 +2060,11 @@ func newSyncerTailMessageUpdateGateway(
 	mux.HandleFunc("/api/v10/channels/c1/messages/m1", func(w http.ResponseWriter, _ *http.Request) {
 		clientRefetches.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(full)
+		assert.NoError(t, json.NewEncoder(w).Encode(full))
 	})
 	mux.HandleFunc("/api/v10/gateway", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"url": "ws://" + r.Host + "/gateway"})
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"url": "ws://" + r.Host + "/gateway"}))
 	})
 
 	upgrader := websocket.Upgrader{}
@@ -2133,11 +2134,11 @@ func newSyncerTailMessagePanicGateway(
 	mux.HandleFunc("/api/v10/channels/c1/messages/50", func(w http.ResponseWriter, _ *http.Request) {
 		exactFetches.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(exactMessage)
+		assert.NoError(t, json.NewEncoder(w).Encode(exactMessage))
 	})
 	mux.HandleFunc("/api/v10/gateway", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"url": "ws://" + r.Host + "/gateway"})
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"url": "ws://" + r.Host + "/gateway"}))
 	})
 
 	upgrader := websocket.Upgrader{}

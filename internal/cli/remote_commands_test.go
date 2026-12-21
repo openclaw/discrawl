@@ -257,7 +257,7 @@ func TestCloudMessageCommandsReadColumnarHTTPResults(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(crawlremote.QueryResult{
+		writeTestJSON(t, w, crawlremote.QueryResult{
 			Columns: strings.Fields("message_id guild_id channel_id channel_name author_id author_username content created_at edited_at"),
 			Rows:    [][]any{{"m1", "g1", "c1", "general", "u1", "alice", "full message ☃", "2026-05-27T17:00:00Z", nil}},
 		})
@@ -367,10 +367,10 @@ func TestPollRemoteLoginStates(t *testing.T) {
 			polls++
 			w.Header().Set("Content-Type", "application/json")
 			if polls == 1 {
-				_ = json.NewEncoder(w).Encode(crawlremote.LoginPollResult{Status: "pending"})
+				writeTestJSON(t, w, crawlremote.LoginPollResult{Status: "pending"})
 				return
 			}
-			_ = json.NewEncoder(w).Encode(crawlremote.LoginPollResult{Status: "complete", Token: "session-token", Login: "alice"})
+			writeTestJSON(t, w, crawlremote.LoginPollResult{Status: "complete", Token: "session-token", Login: "alice"})
 		}))
 		defer server.Close()
 
@@ -400,7 +400,7 @@ func TestPollRemoteLoginStates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(tc.result)
+				writeTestJSON(t, w, tc.result)
 			}))
 			defer server.Close()
 
