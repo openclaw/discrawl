@@ -75,8 +75,8 @@ func hasBoolFlag(args []string, name string) bool {
 }
 
 func boolFlagEnabled(args []string, names ...string) bool {
-	for i := len(args) - 1; i >= 0; i-- {
-		name, value, explicit := strings.Cut(args[i], "=")
+	for _, arg := range slices.Backward(args) {
+		name, value, explicit := strings.Cut(arg, "=")
 		if !slices.Contains(names, name) {
 			continue
 		}
