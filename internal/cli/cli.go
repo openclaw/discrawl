@@ -394,7 +394,7 @@ func (r *runtime) dispatch(rest []string) error {
 		return r.withLocalStoreUpdateLocked(updateMode, func() error { return r.runSync(rest[1:]) })
 	case "tail":
 		operation := "tail-starting"
-		if tailReplayOnlyEnabled(rest[1:]) {
+		if boolFlagEnabled(rest[1:], "--replay-failures-only", "-replay-failures-only") {
 			operation = "tail-failure-replay"
 		}
 		return r.withServicesLockedOperation(true, operation, func() error { return r.runTail(rest[1:]) })
@@ -514,27 +514,6 @@ func (r *runtime) dispatch(rest []string) error {
 	}
 }
 
-func tailReplayOnlyEnabled(args []string) bool {
-	enabled := false
-	for _, arg := range args {
-		for _, name := range []string{"--replay-failures-only", "-replay-failures-only"} {
-			if arg == name {
-				enabled = true
-				continue
-			}
-			if raw, ok := strings.CutPrefix(arg, name+"="); ok {
-				switch strings.ToLower(strings.TrimSpace(raw)) {
-				case "1", "t", "true", "y", "yes", "on":
-					enabled = true
-				default:
-					enabled = false
-				}
-			}
-		}
-	}
-	return enabled
-}
-
 func (r *runtime) configuredForCloudReadOnly() bool {
 	cfg, err := config.Load(r.configPath)
 	return err == nil && cfg.RemoteCloudReadOnly()
@@ -575,19 +554,27 @@ func (r *runtime) withLocalStoreRead(autoShareUpdate bool, fn func() error) erro
 	return r.withLocalStoreReadUpdate(boolShareUpdateMode(autoShareUpdate), fn)
 }
 
+func (r *runtime) prepareLocalStore(cfg config.Config) (string, error) {
+	if err := config.EnsureRuntimeDirs(cfg); err != nil {
+		return "", configErr(err)
+	}
+	dbPath, err := config.ExpandPath(cfg.DBPath)
+	if err != nil {
+		return "", configErr(err)
+	}
+	r.cfg = cfg
+	return dbPath, nil
+}
+
 func (r *runtime) withLocalStoreReadUpdate(updateMode shareUpdateMode, fn func() error) error {
 	cfg, err := r.loadConfigOrDefault()
 	if err != nil {
 		return err
 	}
-	if err := config.EnsureRuntimeDirs(cfg); err != nil {
-		return configErr(err)
-	}
-	dbPath, err := config.ExpandPath(cfg.DBPath)
+	dbPath, err := r.prepareLocalStore(cfg)
 	if err != nil {
-		return configErr(err)
+		return err
 	}
-	r.cfg = cfg
 	if r.shouldAutoUpdateShare(updateMode) {
 		if err := r.autoUpdateShareIfLockAvailable(dbPath, updateMode); err != nil {
 			return err
@@ -606,16 +593,12 @@ func (r *runtime) withLocalStoreUpdateLocked(updateMode shareUpdateMode, fn func
 	if err != nil {
 		return err
 	}
-	if err := config.EnsureRuntimeDirs(cfg); err != nil {
-		return configErr(err)
-	}
-	dbPath, err := config.ExpandPath(cfg.DBPath)
+	dbPath, err := r.prepareLocalStore(cfg)
 	if err != nil {
-		return configErr(err)
+		return err
 	}
-	r.cfg = cfg
 	return r.withSyncLock(func() error {
-		return r.openLocalStore(dbPath, updateMode, fn)
+		return r.openServices(dbPath, false, updateMode, fn)
 	})
 }
 
@@ -627,9 +610,8 @@ func (r *runtime) shouldAutoUpdateShare(mode shareUpdateMode) bool {
 
 func (r *runtime) autoUpdateShareIfLockAvailable(dbPath string, updateMode shareUpdateMode) error {
 	locked, err := r.tryWithSyncLock(func() error {
-		storeFactory := r.localStoreFactory()
 		var openErr error
-		r.store, openErr = storeFactory(r.ctx, dbPath)
+		r.store, openErr = r.openWritableStore(dbPath)
 		if openErr != nil {
 			return dbErr(openErr)
 		}
@@ -646,22 +628,6 @@ func (r *runtime) autoUpdateShareIfLockAvailable(dbPath string, updateMode share
 		r.logger.Info("share update skipped; sync lock is held")
 	}
 	return nil
-}
-
-func (r *runtime) openLocalStore(dbPath string, updateMode shareUpdateMode, fn func() error) error {
-	storeFactory := r.localStoreFactory()
-	var err error
-	r.store, err = storeFactory(r.ctx, dbPath)
-	if err != nil {
-		return dbErr(err)
-	}
-	defer func() { _ = r.store.Close() }()
-	if updateMode != shareUpdateNever && os.Getenv("DISCRAWL_NO_AUTO_UPDATE") != "1" {
-		if err := r.autoUpdateShare(updateMode); err != nil {
-			return err
-		}
-	}
-	return fn()
 }
 
 func (r *runtime) withLocalStoreReadOnly(fn func() error) error {
@@ -698,13 +664,7 @@ func (r *runtime) openConfiguredReadOnlyStore(path string) (*store.Store, error)
 	if len(r.cfg.Search.Lexical.Languages) == 0 {
 		return store.OpenReadOnly(r.ctx, path)
 	}
-	return store.OpenReadOnlyWithOptions(r.ctx, path, store.OpenOptions{
-		LexicalLanguages:   r.cfg.Search.Lexical.Languages,
-		LexicalKiwiCommand: r.cfg.Search.Lexical.KiwiCommand,
-		LexicalKiwiModel:   r.cfg.Search.Lexical.KiwiModel,
-		LexicalJaCommand:   r.cfg.Search.Lexical.JaCommand,
-		LexicalZhCommand:   r.cfg.Search.Lexical.ZhCommand,
-	})
+	return store.OpenReadOnlyWithOptions(r.ctx, path, r.lexicalOptions())
 }
 
 func (r *runtime) withServicesAutoLocked(withDiscord, autoShareUpdate, lockDB bool, fn func() error) error {
@@ -723,32 +683,23 @@ func (r *runtime) withServicesUpdateLockedOperation(withDiscord bool, updateMode
 		}
 		return configErr(err)
 	}
-	if err := config.EnsureRuntimeDirs(cfg); err != nil {
-		return configErr(err)
-	}
-	dbPath, err := config.ExpandPath(cfg.DBPath)
+	dbPath, err := r.prepareLocalStore(cfg)
 	if err != nil {
-		return configErr(err)
+		return err
 	}
-	r.cfg = cfg
-	if lockDB {
-		lockFn := r.withSyncLockOperation
-		if operation == "messages-sync" {
-			lockFn = func(_ string, fn func() error) error {
-				return r.withMessagesSyncLock(fn)
-			}
-		}
-		return lockFn(operation, func() error {
-			return r.openServices(dbPath, withDiscord, updateMode, fn)
-		})
+	open := func() error { return r.openServices(dbPath, withDiscord, updateMode, fn) }
+	if !lockDB {
+		return open()
 	}
-	return r.openServices(dbPath, withDiscord, updateMode, fn)
+	if operation == "messages-sync" {
+		return r.withMessagesSyncLock(open)
+	}
+	return r.withSyncLockOperation(operation, open)
 }
 
 func (r *runtime) openServices(dbPath string, withDiscord bool, updateMode shareUpdateMode, fn func() error) error {
-	storeFactory := r.localStoreFactory()
 	var err error
-	r.store, err = storeFactory(r.ctx, dbPath)
+	r.store, err = r.openWritableStore(dbPath)
 	if err != nil {
 		return dbErr(err)
 	}
@@ -769,45 +720,55 @@ func (r *runtime) openServices(dbPath string, withDiscord bool, updateMode share
 	return fn()
 }
 
-func (r *runtime) localStoreFactory() func(context.Context, string) (*store.Store, error) {
-	if r.openStore != nil {
-		return r.openStore
-	}
-	return func(ctx context.Context, path string) (*store.Store, error) {
-		return store.OpenWithOptions(ctx, path, store.OpenOptions{
-			RebuildLexicalIndexes: r.rebuildLexical,
-			LexicalLanguages:      r.cfg.Search.Lexical.Languages,
-			LexicalKiwiCommand:    r.cfg.Search.Lexical.KiwiCommand,
-			LexicalKiwiModel:      r.cfg.Search.Lexical.KiwiModel,
-			LexicalJaCommand:      r.cfg.Search.Lexical.JaCommand,
-			LexicalZhCommand:      r.cfg.Search.Lexical.ZhCommand,
-		})
+func (r *runtime) lexicalOptions() store.OpenOptions {
+	lex := r.cfg.Search.Lexical
+	return store.OpenOptions{
+		LexicalLanguages:   lex.Languages,
+		LexicalKiwiCommand: lex.KiwiCommand,
+		LexicalKiwiModel:   lex.KiwiModel,
+		LexicalJaCommand:   lex.JaCommand,
+		LexicalZhCommand:   lex.ZhCommand,
 	}
 }
 
+func (r *runtime) openWritableStore(path string) (*store.Store, error) {
+	if r.openStore != nil {
+		return r.openStore(r.ctx, path)
+	}
+	opts := r.lexicalOptions()
+	opts.RebuildLexicalIndexes = r.rebuildLexical
+	return store.OpenWithOptions(r.ctx, path, opts)
+}
+
+func (r *runtime) discordWithToken(cfg config.Config, token string) (discordClient, error) {
+	if r.newDiscord != nil {
+		return r.newDiscord(cfg)
+	}
+	return discord.New(token)
+}
+
+func (r *runtime) makeSyncer(client syncer.Client, s *store.Store) syncService {
+	if r.newSyncer != nil {
+		return r.newSyncer(client, s, r.logger)
+	}
+	return syncer.New(client, s, r.logger)
+}
+
 func (r *runtime) ensureDiscordServices() error {
-	discordFactory := r.newDiscord
-	if discordFactory == nil {
-		discordFactory = func(cfg config.Config) (discordClient, error) {
-			token, err := config.ResolveDiscordToken(cfg)
-			if err != nil {
-				return nil, err
-			}
-			return discord.New(token.Token)
+	var token config.TokenResolution
+	var err error
+	if r.newDiscord == nil {
+		token, err = config.ResolveDiscordToken(r.cfg)
+		if err != nil {
+			return authErr(err)
 		}
 	}
-	client, err := discordFactory(r.cfg)
+	client, err := r.discordWithToken(r.cfg, token.Token)
 	if err != nil {
 		return authErr(err)
 	}
 	r.client = client
-	syncerFactory := r.newSyncer
-	if syncerFactory == nil {
-		syncerFactory = func(client syncer.Client, s *store.Store, logger *slog.Logger) syncService {
-			return syncer.New(client, s, logger)
-		}
-	}
-	r.syncer = syncerFactory(r.client, r.store, r.logger)
+	r.syncer = r.makeSyncer(client, r.store)
 	if configurable, ok := r.syncer.(attachmentTextConfigurer); ok {
 		configurable.SetAttachmentTextEnabled(r.cfg.AttachmentTextEnabled())
 	}

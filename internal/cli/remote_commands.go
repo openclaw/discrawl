@@ -50,7 +50,7 @@ func (r *runtime) runSubscribeCloud(args []string) error {
 	if strings.TrimSpace(*archive) == "" {
 		return usageErr(errors.New("subscribe-cloud requires --archive"))
 	}
-	cfg, err := loadConfigOrDefault(r.configPath)
+	cfg, err := r.loadConfigOrDefault()
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (r *runtime) runRemoteLogin(args []string) error {
 	if err != nil || pollInterval <= 0 {
 		return usageErr(fmt.Errorf("invalid --poll-interval %q", *pollRaw))
 	}
-	cfg, err := loadConfigOrDefault(r.configPath)
+	cfg, err := r.loadConfigOrDefault()
 	if err != nil {
 		return err
 	}

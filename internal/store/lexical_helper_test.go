@@ -148,7 +148,7 @@ echo '{"ready":true}'
 read line
 echo '{"tokens":"tokyo"}'
 `), 0o700))
-	tokenizer, err := startHelperLexicalTokenizer("ja", script, "discrawl-ja", nil)
+	tokenizer, err := newLexicalTokenizer(OpenOptions{LexicalJaCommand: script}, "ja")
 	require.NoError(t, err)
 	defer func() { _ = tokenizer.Close() }()
 	tokens, err := tokenizer.Tokenize(context.Background(), "東京")

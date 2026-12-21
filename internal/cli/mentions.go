@@ -46,7 +46,7 @@ func (r *runtime) runMentions(args []string) error {
 		return err
 	}
 
-	guildIDs := r.resolveSearchGuilds(*guildFlag, *guildsFlag)
+	guildIDs := requestedGuilds(*guildFlag, *guildsFlag)
 	if strings.TrimSpace(*channel) == "" &&
 		strings.TrimSpace(*author) == "" &&
 		strings.TrimSpace(*target) == "" &&

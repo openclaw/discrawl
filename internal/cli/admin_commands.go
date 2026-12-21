@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/openclaw/discrawl/internal/config"
-	"github.com/openclaw/discrawl/internal/discord"
 	"github.com/openclaw/discrawl/internal/discorddesktop"
 	"github.com/openclaw/discrawl/internal/media"
 	"github.com/openclaw/discrawl/internal/share"
@@ -56,24 +54,12 @@ func (r *runtime) runInit(args []string) error {
 	if err != nil {
 		return authErr(err)
 	}
-	discordFactory := r.newDiscord
-	if discordFactory == nil {
-		discordFactory = func(cfg config.Config) (discordClient, error) {
-			return discord.New(token.Token)
-		}
-	}
-	client, err := discordFactory(cfg)
+	client, err := r.discordWithToken(cfg, token.Token)
 	if err != nil {
 		return authErr(err)
 	}
 	defer func() { _ = client.Close() }()
-	syncerFactory := r.newSyncer
-	if syncerFactory == nil {
-		syncerFactory = func(client syncer.Client, s *store.Store, logger *slog.Logger) syncService {
-			return syncer.New(client, s, logger)
-		}
-	}
-	syncerSvc := syncerFactory(client, nil, r.logger)
+	syncerSvc := r.makeSyncer(client, nil)
 	guilds, err := syncerSvc.DiscoverGuilds(r.ctx)
 	if err != nil {
 		return authErr(err)
@@ -654,13 +640,7 @@ func (r *runtime) runDoctor(args []string) error {
 		}
 	} else {
 		report["discord_token"] = token.Source
-		discordFactory := r.newDiscord
-		if discordFactory == nil {
-			discordFactory = func(cfg config.Config) (discordClient, error) {
-				return discord.New(token.Token)
-			}
-		}
-		client, clientErr := discordFactory(cfg)
+		client, clientErr := r.discordWithToken(cfg, token.Token)
 		if clientErr == nil {
 			defer func() { _ = client.Close() }()
 			self, authErr := client.Self(r.ctx)

@@ -53,14 +53,6 @@ func (b *lockedBuffer) String() string {
 	return b.buffer.String()
 }
 
-func startHelperLexicalTokenizer(language, command, defaultName string, extraArgs []string) (LexicalTokenizer, error) {
-	cmd, err := newHelperLexicalCommand(command, defaultName, extraArgs)
-	if err != nil {
-		return nil, err
-	}
-	return startHelperLexicalTokenizerCommand(language, cmd)
-}
-
 func startHelperLexicalTokenizerCommand(language string, cmd *exec.Cmd) (LexicalTokenizer, error) {
 	tokenizer := &externalLexicalTokenizer{
 		language: language,
@@ -82,7 +74,7 @@ func startHelperLexicalTokenizerCommand(language string, cmd *exec.Cmd) (Lexical
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s lexical tokenizer: %w", language, err)
 	}
-	response, err := tokenizer.readStartup()
+	response, err := tokenizer.exchange(context.Background(), nil)
 	if err != nil {
 		_ = tokenizer.Close()
 		return nil, fmt.Errorf("initialize %s lexical tokenizer: %w", language, err)
@@ -97,8 +89,12 @@ func startHelperLexicalTokenizerCommand(language string, cmd *exec.Cmd) (Lexical
 	return tokenizer, nil
 }
 
-func newHelperLexicalCommand(command, defaultName string, extraArgs []string) (*exec.Cmd, error) {
-	command, err := expandLexicalPath(command, defaultName)
+func newHelperLexicalCommand(command, defaultName, model string) (*exec.Cmd, error) {
+	model, err := expandLexicalPath(model, "")
+	if err != nil {
+		return nil, fmt.Errorf("resolve Kiwi model: %w", err)
+	}
+	command, err = expandLexicalPath(command, defaultName)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s helper: %w", defaultName, err)
 	}
@@ -116,7 +112,10 @@ func newHelperLexicalCommand(command, defaultName string, extraArgs []string) (*
 			return nil, fmt.Errorf("find %s helper: %w", defaultName, err)
 		}
 	}
-	args := append([]string{command}, extraArgs...)
+	args := []string{command}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
 	return &exec.Cmd{
 		Path: command,
 		Args: args,
@@ -152,28 +151,6 @@ func (t *externalLexicalTokenizer) Identity() string {
 	return lexicalFingerprint(t.command.Args...)
 }
 
-func (t *externalLexicalTokenizer) readStartup() (helperLexicalResponse, error) {
-	result := make(chan struct {
-		response helperLexicalResponse
-		err      error
-	}, 1)
-	go func() {
-		response, err := t.readResponse()
-		result <- struct {
-			response helperLexicalResponse
-			err      error
-		}{response, err}
-	}()
-	select {
-	case output := <-result:
-		return output.response, output.err
-	case <-time.After(30 * time.Second):
-		_ = t.command.Process.Kill()
-		<-result
-		return helperLexicalResponse{}, errors.New("lexical tokenizer startup timed out after 30s")
-	}
-}
-
 func (t *externalLexicalTokenizer) request(ctx context.Context, text string, query bool) (helperLexicalResponse, error) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
@@ -187,41 +164,50 @@ func (t *externalLexicalTokenizer) request(ctx context.Context, text string, que
 	if err != nil {
 		return helperLexicalResponse{}, err
 	}
-	result := make(chan struct {
+	response, err := t.exchange(ctx, append(request, '\n'))
+	if err != nil {
+		return helperLexicalResponse{}, err
+	}
+	if response.Error != "" {
+		return helperLexicalResponse{}, errors.New(response.Error)
+	}
+	return response, nil
+}
+
+// The startup handshake has no request. Once a request is sent, cancellation
+// must stop the process so a late reply cannot satisfy the next request.
+func (t *externalLexicalTokenizer) exchange(ctx context.Context, request []byte) (helperLexicalResponse, error) {
+	type result struct {
 		response helperLexicalResponse
 		err      error
-	}, 1)
-	go func() {
-		var response helperLexicalResponse
-		_, err := t.stdin.Write(append(request, '\n'))
-		if err != nil {
-			err = fmt.Errorf("write %s tokenizer request: %w", t.language, err)
-		} else {
-			response, err = t.readResponse()
-		}
-		result <- struct {
-			response helperLexicalResponse
-			err      error
-		}{response, err}
-	}()
-	select {
-	case output := <-result:
-		if output.err != nil {
-			return helperLexicalResponse{}, output.err
-		}
-		if output.response.Error != "" {
-			return helperLexicalResponse{}, errors.New(output.response.Error)
-		}
-		return output.response, nil
-	case <-ctx.Done():
-		_ = t.command.Process.Kill()
-		<-result
-		return helperLexicalResponse{}, ctx.Err()
-	case <-time.After(30 * time.Second):
-		_ = t.command.Process.Kill()
-		<-result
-		return helperLexicalResponse{}, errors.New("lexical tokenizer response timed out after 30s")
 	}
+	done := make(chan result, 1)
+	go func() {
+		if request != nil {
+			if _, err := t.stdin.Write(request); err != nil {
+				done <- result{err: fmt.Errorf("write %s tokenizer request: %w", t.language, err)}
+				return
+			}
+		}
+		response, err := t.readResponse()
+		done <- result{response, err}
+	}()
+	var err error
+	select {
+	case output := <-done:
+		return output.response, output.err
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-time.After(30 * time.Second):
+		if request == nil {
+			err = errors.New("lexical tokenizer startup timed out after 30s")
+		} else {
+			err = errors.New("lexical tokenizer response timed out after 30s")
+		}
+	}
+	_ = t.command.Process.Kill()
+	<-done
+	return helperLexicalResponse{}, err
 }
 
 func (t *externalLexicalTokenizer) readResponse() (helperLexicalResponse, error) {

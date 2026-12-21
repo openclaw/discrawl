@@ -16,16 +16,14 @@ func (r *runtime) runAttachments(args []string) error {
 	if len(args) > 0 && args[0] == "fetch" {
 		return r.runAttachmentsFetch(args[1:])
 	}
-	opts, limit, err := r.parseAttachmentListFlags("attachments", args, defaultMessageLimit)
+	opts, err := r.parseAttachmentListFlags(flag.NewFlagSet("attachments", flag.ContinueOnError), args)
 	if err != nil {
 		return err
 	}
-	missingOnly := opts.MissingOnly
+	missingOnly, limit := opts.MissingOnly, opts.Limit
 	if missingOnly {
 		opts.MissingOnly = false
 		opts.Limit = 0
-	} else {
-		opts.Limit = limit
 	}
 	rows, err := r.store.ListAttachments(r.ctx, opts)
 	if err != nil {
@@ -45,17 +43,12 @@ func (r *runtime) runAttachments(args []string) error {
 }
 
 func (r *runtime) runAttachmentsFetch(args []string) error {
-	listArgs := stripFlags(args, map[string]struct{}{"force": {}, "max-bytes": {}})
-	opts, limit, err := r.parseAttachmentListFlags("attachments fetch", listArgs, defaultMessageLimit)
-	if err != nil {
-		return err
-	}
 	fs := flag.NewFlagSet("attachments fetch", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	force := fs.Bool("force", false, "")
 	maxBytes := fs.Int64("max-bytes", r.cfg.Sync.MaxAttachmentBytes, "")
-	if err := parseKnown(fs, args, attachmentListFlagNames()); err != nil {
-		return usageErr(err)
+	opts, err := r.parseAttachmentListFlags(fs, args)
+	if err != nil {
+		return err
 	}
 	if *maxBytes <= 0 {
 		return usageErr(errors.New("--max-bytes must be positive"))
@@ -64,7 +57,6 @@ func (r *runtime) runAttachmentsFetch(args []string) error {
 	if err != nil {
 		return configErr(err)
 	}
-	opts.Limit = limit
 	stats, err := media.Fetch(r.ctx, r.store, media.FetchOptions{
 		CacheDir:     cacheDir,
 		List:         opts,
@@ -98,8 +90,7 @@ func filterMissingAttachmentMedia(cacheDir string, rows []store.AttachmentRow) [
 	return out
 }
 
-func (r *runtime) parseAttachmentListFlags(name string, args []string, defaultLimit int) (store.AttachmentListOptions, int, error) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+func (r *runtime) parseAttachmentListFlags(fs *flag.FlagSet, args []string) (store.AttachmentListOptions, error) {
 	fs.SetOutput(io.Discard)
 	channel := fs.String("channel", "", "")
 	author := fs.String("author", "", "")
@@ -110,31 +101,31 @@ func (r *runtime) parseAttachmentListFlags(name string, args []string, defaultLi
 	days := fs.Int("days", 0, "")
 	since := fs.String("since", "", "")
 	before := fs.String("before", "", "")
-	limit := fs.Int("limit", defaultLimit, "")
+	limit := fs.Int("limit", defaultMessageLimit, "")
 	all := fs.Bool("all", false, "")
 	missing := fs.Bool("missing", false, "")
 	dm := fs.Bool("dm", false, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
 	if err := fs.Parse(args); err != nil {
-		return store.AttachmentListOptions{}, 0, usageErr(err)
+		return store.AttachmentListOptions{}, usageErr(err)
 	}
 	if fs.NArg() != 0 {
-		return store.AttachmentListOptions{}, 0, usageErr(errors.New(name + " takes flags only"))
+		return store.AttachmentListOptions{}, usageErr(errors.New(fs.Name() + " takes flags only"))
 	}
 	if *hours < 0 || *days < 0 || *limit < 0 {
-		return store.AttachmentListOptions{}, 0, usageErr(errors.New("--hours, --days, and --limit must be >= 0"))
+		return store.AttachmentListOptions{}, usageErr(errors.New("--hours, --days, and --limit must be >= 0"))
 	}
 	if countNonZero(*hours > 0, *days > 0, strings.TrimSpace(*since) != "") > 1 {
-		return store.AttachmentListOptions{}, 0, usageErr(errors.New("use only one of --hours, --days, or --since"))
+		return store.AttachmentListOptions{}, usageErr(errors.New("use only one of --hours, --days, or --since"))
 	}
 	sinceTime, beforeTime, err := r.parseMessageWindow(*hours, *days, *since, *before)
 	if err != nil {
-		return store.AttachmentListOptions{}, 0, err
+		return store.AttachmentListOptions{}, err
 	}
 	guildIDs, err := directMessageGuildScope(*dm, *guildFlag, *guildsFlag)
 	if err != nil {
-		return store.AttachmentListOptions{}, 0, usageErr(err)
+		return store.AttachmentListOptions{}, usageErr(err)
 	}
 	if *all {
 		*limit = 0
@@ -149,59 +140,6 @@ func (r *runtime) parseAttachmentListFlags(name string, args []string, defaultLi
 		Since:       sinceTime,
 		Before:      beforeTime,
 		MissingOnly: *missing,
-	}, *limit, nil
-}
-
-func attachmentListFlagNames() map[string]struct{} {
-	return map[string]struct{}{
-		"channel": {}, "author": {}, "message": {}, "filename": {}, "type": {},
-		"hours": {}, "days": {}, "since": {}, "before": {}, "limit": {},
-		"all": {}, "missing": {}, "dm": {}, "guilds": {}, "guild": {},
-	}
-}
-
-func parseKnown(fs *flag.FlagSet, args []string, known map[string]struct{}) error {
-	filtered := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !strings.HasPrefix(arg, "-") {
-			filtered = append(filtered, arg)
-			continue
-		}
-		name := strings.TrimLeft(arg, "-")
-		if key, _, ok := strings.Cut(name, "="); ok {
-			name = key
-		}
-		if _, skip := known[name]; skip {
-			if !strings.Contains(arg, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				i++
-			}
-			continue
-		}
-		filtered = append(filtered, arg)
-	}
-	return fs.Parse(filtered)
-}
-
-func stripFlags(args []string, strip map[string]struct{}) []string {
-	out := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !strings.HasPrefix(arg, "-") {
-			out = append(out, arg)
-			continue
-		}
-		name := strings.TrimLeft(arg, "-")
-		if key, _, ok := strings.Cut(name, "="); ok {
-			name = key
-		}
-		if _, ok := strip[name]; ok {
-			if !strings.Contains(arg, "=") && name == "max-bytes" && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		out = append(out, arg)
-	}
-	return out
+		Limit:       *limit,
+	}, nil
 }

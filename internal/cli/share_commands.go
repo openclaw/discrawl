@@ -211,7 +211,7 @@ func (r *runtime) runSubscribe(args []string) error {
 		return usageErr(errors.New("subscribe requires one remote"))
 	}
 	remote := fs.Arg(0)
-	cfg, err := loadConfigOrDefault(r.configPath)
+	cfg, err := r.loadConfigOrDefault()
 	if err != nil {
 		return err
 	}
@@ -402,19 +402,4 @@ func applyMediaShareOptions(opts *share.Options, cfg config.Config, enabled bool
 	opts.CacheDir = cacheDir
 	opts.IncludeMedia = enabled
 	return nil
-}
-
-func loadConfigOrDefault(path string) (config.Config, error) {
-	cfg, err := config.Load(path)
-	if err == nil {
-		return cfg, nil
-	}
-	if !os.IsNotExist(err) {
-		return config.Config{}, configErr(err)
-	}
-	cfg = config.Default()
-	if err := cfg.Normalize(); err != nil {
-		return config.Config{}, configErr(err)
-	}
-	return cfg, nil
 }

@@ -38,50 +38,17 @@ func newLexicalTokenizers(opts OpenOptions) (map[string]LexicalTokenizer, error)
 	}
 	tokenizers := make(map[string]LexicalTokenizer, len(opts.LexicalLanguages))
 	for _, language := range opts.LexicalLanguages {
-		identity, err := lexicalAnalyzerIdentity(opts, language)
+		tokenizer, err := newLexicalTokenizer(opts, language)
 		if err != nil {
 			closeLexicalTokenizers(tokenizers)
 			return nil, err
 		}
-		switch language {
-		case "ko":
-			command := opts.LexicalKiwiCommand
-			model := opts.LexicalKiwiModel
-			tokenizers[language] = newLazyLexicalTokenizer(identity, func() (LexicalTokenizer, error) {
-				tokenizer, err := startKiwiLexicalTokenizer(command, model)
-				if err != nil {
-					return nil, fmt.Errorf("start ko lexical tokenizer: %w", err)
-				}
-				return tokenizer, nil
-			})
-		case "ja":
-			command := opts.LexicalJaCommand
-			tokenizers[language] = newLazyLexicalTokenizer(identity, func() (LexicalTokenizer, error) {
-				tokenizer, err := startHelperLexicalTokenizer("ja", command, "discrawl-ja", nil)
-				if err != nil {
-					return nil, fmt.Errorf("start ja lexical tokenizer: %w", err)
-				}
-				return tokenizer, nil
-			})
-		case "zh":
-			command := opts.LexicalZhCommand
-			tokenizers[language] = newLazyLexicalTokenizer(identity, func() (LexicalTokenizer, error) {
-				tokenizer, err := startHelperLexicalTokenizer("zh", command, "discrawl-zh", nil)
-				if err != nil {
-					return nil, fmt.Errorf("start zh lexical tokenizer: %w", err)
-				}
-				return tokenizer, nil
-			})
-		case "ar":
-			tokenizers[language] = newArabicLexicalTokenizer()
-		default:
-			return nil, fmt.Errorf("unsupported lexical language %q", language)
-		}
+		tokenizers[language] = tokenizer
 	}
 	return tokenizers, nil
 }
 
-func lexicalAnalyzerIdentity(opts OpenOptions, language string) (string, error) {
+func newLexicalTokenizer(opts OpenOptions, language string) (LexicalTokenizer, error) {
 	var command, fallback, model string
 	switch language {
 	case "ko":
@@ -91,10 +58,28 @@ func lexicalAnalyzerIdentity(opts OpenOptions, language string) (string, error) 
 	case "zh":
 		command, fallback = opts.LexicalZhCommand, "discrawl-zh"
 	case "ar":
-		return newArabicLexicalTokenizer().Identity(), nil
+		return newArabicLexicalTokenizer(), nil
 	default:
-		return "", fmt.Errorf("unsupported lexical language %q", language)
+		return nil, fmt.Errorf("unsupported lexical language %q", language)
 	}
+	identity, err := helperIdentity(language, command, fallback, model)
+	if err != nil {
+		return nil, err
+	}
+	return newLazyLexicalTokenizer(identity, func() (LexicalTokenizer, error) {
+		cmd, err := newHelperLexicalCommand(command, fallback, model)
+		if err != nil {
+			return nil, fmt.Errorf("start %s lexical tokenizer: %w", language, err)
+		}
+		tokenizer, err := startHelperLexicalTokenizerCommand(language, cmd)
+		if err != nil {
+			return nil, fmt.Errorf("start %s lexical tokenizer: %w", language, err)
+		}
+		return tokenizer, nil
+	}), nil
+}
+
+func helperIdentity(language, command, fallback, model string) (string, error) {
 	command, err := expandLexicalPath(command, fallback)
 	if err != nil {
 		return "", err

@@ -45,20 +45,8 @@ type QuietTotals struct {
 
 // BuildQuiet computes channels with no messages newer than the lookback window.
 func BuildQuiet(ctx context.Context, s *store.Store, opts QuietOptions) (Quiet, error) {
-	now := opts.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	now = now.UTC()
-
-	sinceWindow := opts.Since
-	if sinceWindow < 0 {
-		sinceWindow = -sinceWindow
-	}
-	if sinceWindow == 0 {
-		sinceWindow = 30 * 24 * time.Hour
-	}
-	since := now.Add(-sinceWindow)
+	now := reportTime(opts.Now)
+	since := now.Add(-lookback(opts.Since, 30*24*time.Hour))
 
 	out := Quiet{
 		GeneratedAt: now,
@@ -103,7 +91,7 @@ select
 	coalesce(lm.last_message, '') as last_message
 from channels c
 left join latest_messages lm on lm.guild_id = c.guild_id and lm.channel_id = c.id
-where ` + quietChannelKindPredicate + `
+where c.kind in ('text', 'announcement')
 `)
 	args := make([]any, 0, 3)
 	args = append(args, reportTimeArg(now))
@@ -113,7 +101,6 @@ where ` + quietChannelKindPredicate + `
 	}
 	query.WriteString("  and (lm.last_message is null or julianday(lm.last_message) < julianday(?))\n")
 	args = append(args, reportTimeArg(since))
-	query.WriteString("order by channel_name asc\n")
 
 	rows, err := db.QueryContext(ctx, query.String(), args...)
 	if err != nil {

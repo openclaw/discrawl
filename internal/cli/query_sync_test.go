@@ -104,6 +104,7 @@ func TestHasBoolFlag(t *testing.T) {
 	require.False(t, boolFlagEnabled([]string{"--sync", "--sync=false"}, "--sync"))
 	require.True(t, boolFlagEnabled([]string{"--sync=false", "--sync"}, "--sync"))
 	require.False(t, boolFlagEnabled([]string{"--other"}, "--sync"))
+	require.False(t, boolFlagEnabled([]string{"--replay-failures-only", "-replay-failures-only=false"}, "--replay-failures-only", "-replay-failures-only"))
 }
 
 func TestIsDiscordID(t *testing.T) {

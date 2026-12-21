@@ -319,7 +319,7 @@ func syncLockTokenHeld(lockPath, token string) bool {
 	if _, err := os.Stat(tokenPath); err != nil {
 		return false
 	}
-	release, locked, err := tryAcquireSyncLock(tokenPath)
+	release, locked, err := tryAcquireSyncLockWithMetadata(tokenPath, fmt.Sprintf("pid=%d\n", os.Getpid()))
 	if err != nil {
 		return false
 	}

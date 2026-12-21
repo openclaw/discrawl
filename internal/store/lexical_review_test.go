@@ -34,8 +34,8 @@ func TestLexicalWorkerEnvironmentDropsParentSecrets(t *testing.T) {
 func TestKiwiCommandUsesGoHelperAndConfiguredModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	command, err := newKiwiLexicalCommand(
-		"/opt/discrawl/bin/discrawl-kiwi",
+	command, err := newHelperLexicalCommand(
+		"/opt/discrawl/bin/discrawl-kiwi", "discrawl-kiwi",
 		"~/models/kiwi/base",
 	)
 	require.NoError(t, err)
@@ -48,16 +48,16 @@ func TestKiwiCommandUsesGoHelperAndConfiguredModel(t *testing.T) {
 }
 
 func TestHelperCommandsRejectArbitraryRelativeCommands(t *testing.T) {
-	_, err := newKiwiLexicalCommand("sh", "/tmp/model")
+	_, err := newHelperLexicalCommand("sh", "discrawl-kiwi", "/tmp/model")
 	require.ErrorContains(t, err, "unsupported discrawl-kiwi helper")
-	_, err = newHelperLexicalCommand("sh", "discrawl-ja", nil)
+	_, err = newHelperLexicalCommand("sh", "discrawl-ja", "")
 	require.ErrorContains(t, err, "unsupported discrawl-ja helper")
-	_, err = newHelperLexicalCommand("sh", "discrawl-zh", nil)
+	_, err = newHelperLexicalCommand("sh", "discrawl-zh", "")
 	require.ErrorContains(t, err, "unsupported discrawl-zh helper")
 }
 
 func TestKiwiTokenizerCommandProtocol(t *testing.T) {
-	tokenizer, err := startKiwiLexicalTokenizerCommand(lexicalHelperCommand("ready"))
+	tokenizer, err := startHelperLexicalTokenizerCommand("ko", lexicalHelperCommand("ready"))
 	require.NoError(t, err)
 	tokens, err := tokenizer.Tokenize(context.Background(), "오늘 저녁먹음 기록")
 	require.NoError(t, err)
@@ -68,21 +68,21 @@ func TestKiwiTokenizerCommandProtocol(t *testing.T) {
 }
 
 func TestKiwiTokenizerCommandStartupFailures(t *testing.T) {
-	tokenizer, err := startKiwiLexicalTokenizerCommand(lexicalHelperCommand("startup-error"))
+	tokenizer, err := startHelperLexicalTokenizerCommand("ko", lexicalHelperCommand("startup-error"))
 	require.Nil(t, tokenizer)
 	require.ErrorContains(t, err, "missing tokenizer package")
 
-	tokenizer, err = startKiwiLexicalTokenizerCommand(lexicalHelperCommand("malformed-startup"))
+	tokenizer, err = startHelperLexicalTokenizerCommand("ko", lexicalHelperCommand("malformed-startup"))
 	require.Nil(t, tokenizer)
 	require.ErrorContains(t, err, "decode lexical tokenizer response")
 
-	tokenizer, err = startKiwiLexicalTokenizerCommand(lexicalHelperCommand("stderr-startup"))
+	tokenizer, err = startHelperLexicalTokenizerCommand("ko", lexicalHelperCommand("stderr-startup"))
 	require.Nil(t, tokenizer)
 	require.ErrorContains(t, err, "tokenizer stderr")
 }
 
 func TestKiwiTokenizerCommandResponseErrorAndCancellation(t *testing.T) {
-	tokenizer, err := startKiwiLexicalTokenizerCommand(lexicalHelperCommand("response-error"))
+	tokenizer, err := startHelperLexicalTokenizerCommand("ko", lexicalHelperCommand("response-error"))
 	require.NoError(t, err)
 	defer func() { _ = tokenizer.Close() }()
 
@@ -96,7 +96,7 @@ func TestKiwiTokenizerCommandResponseErrorAndCancellation(t *testing.T) {
 }
 
 func TestKiwiTokenizerCommandMalformedResponse(t *testing.T) {
-	tokenizer, err := startKiwiLexicalTokenizerCommand(lexicalHelperCommand("malformed-response"))
+	tokenizer, err := startHelperLexicalTokenizerCommand("ko", lexicalHelperCommand("malformed-response"))
 	require.NoError(t, err)
 	defer func() { _ = tokenizer.Close() }()
 
@@ -113,14 +113,14 @@ func TestKiwiCommandDefaultHelperAndOptionalModel(t *testing.T) {
 	require.NoError(t, os.WriteFile(helper, []byte("#!/bin/sh\n"), 0o700))
 	t.Setenv("PATH", bin)
 
-	command, err := newKiwiLexicalCommand("", "")
+	command, err := newHelperLexicalCommand("", "discrawl-kiwi", "")
 	require.NoError(t, err)
 	require.Equal(t, helper, command.Path)
 	require.Equal(t, []string{helper}, command.Args)
 }
 
 func TestHelperQueryProtocolReturnsSeparateGroups(t *testing.T) {
-	tokenizer, err := startKiwiLexicalTokenizerCommand(lexicalHelperCommand("ready"))
+	tokenizer, err := startHelperLexicalTokenizerCommand("ko", lexicalHelperCommand("ready"))
 	require.NoError(t, err)
 	defer func() { _ = tokenizer.Close() }()
 	groups, err := tokenizer.QueryGroups(context.Background(), "오늘 저녁먹음 기록")

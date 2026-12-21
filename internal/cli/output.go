@@ -743,7 +743,7 @@ func printHuman(w io.Writer, value any) error {
 		if err := tw.Flush(); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "\nWindow: %s to %s (%s)\n", formatTime(v.Since), formatTime(v.Until), formatWindowDuration(v.Until.Sub(v.Since))); err != nil {
+		if _, err := fmt.Fprintf(w, "\nWindow: %s to %s (%s)\n", formatTime(v.Since), formatTime(v.Until), report.FormatWindowDuration(v.Until.Sub(v.Since))); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintf(w, "Totals: channels=%d\n", v.Totals.Channels)
@@ -766,7 +766,7 @@ func printHuman(w io.Writer, value any) error {
 		}
 		_, _ = fmt.Fprintln(tw, strings.Join(header, "\t"))
 		for _, row := range v.Rows {
-			cols := []string{row.ChannelName, firstNonEmpty(row.Kind, "unknown"), strconv.Itoa(trendsRowTotal(row.Weekly))}
+			cols := []string{row.ChannelName, firstNonEmpty(row.Kind, "unknown"), strconv.Itoa(row.Total())}
 			for _, week := range row.Weekly {
 				cols = append(cols, strconv.Itoa(week.Messages))
 			}
@@ -894,25 +894,4 @@ func formatDaysSilent(days int) string {
 		return "-"
 	}
 	return strconv.Itoa(days)
-}
-
-func formatWindowDuration(d time.Duration) string {
-	if d <= 0 {
-		return "0"
-	}
-	if d%(24*time.Hour) == 0 {
-		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
-	}
-	if d%time.Hour == 0 {
-		return fmt.Sprintf("%dh", int(d/time.Hour))
-	}
-	return d.String()
-}
-
-func trendsRowTotal(weekly []report.WeeklyCount) int {
-	total := 0
-	for _, row := range weekly {
-		total += row.Messages
-	}
-	return total
 }

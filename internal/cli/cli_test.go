@@ -557,10 +557,6 @@ func TestDiagnosticsChecksIntegrityAcrossSchemaMismatch(t *testing.T) {
 func TestFormattingAndTUISourceBranches(t *testing.T) {
 	require.Equal(t, "-", formatDaysSilent(-1))
 	require.Equal(t, "4", formatDaysSilent(4))
-	require.Equal(t, "0", formatWindowDuration(0))
-	require.Equal(t, "2d", formatWindowDuration(48*time.Hour))
-	require.Equal(t, "3h", formatWindowDuration(3*time.Hour))
-	require.Equal(t, "1h30m0s", formatWindowDuration(90*time.Minute))
 	require.Equal(t, 6*time.Hour, mustDuration("bogus"))
 	require.Equal(t, 15*time.Minute, mustDuration("15m"))
 
@@ -1154,7 +1150,10 @@ func TestAttachmentFlagParsing(t *testing.T) {
 	rt := &runtime{
 		now: func() time.Time { return time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC) },
 	}
-	opts, limit, err := rt.parseAttachmentListFlags("attachments", []string{
+	parse := func(args []string) (store.AttachmentListOptions, error) {
+		return rt.parseAttachmentListFlags(flag.NewFlagSet("attachments", flag.ContinueOnError), args)
+	}
+	opts, err := parse([]string{
 		"--channel", "general",
 		"--author=Peter",
 		"--message", "m1",
@@ -1165,9 +1164,9 @@ func TestAttachmentFlagParsing(t *testing.T) {
 		"--missing",
 		"--guilds", "g1,g2",
 		"--all",
-	}, 20)
+	})
 	require.NoError(t, err)
-	require.Zero(t, limit)
+	require.Zero(t, opts.Limit)
 	require.Equal(t, []string{"g1", "g2"}, opts.GuildIDs)
 	require.Equal(t, "general", opts.Channel)
 	require.Equal(t, "Peter", opts.Author)
@@ -1177,25 +1176,27 @@ func TestAttachmentFlagParsing(t *testing.T) {
 	require.True(t, opts.MissingOnly)
 	require.Equal(t, time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC), opts.Since)
 
-	_, _, err = rt.parseAttachmentListFlags("attachments", []string{"--hours", "1", "--since", "2026-05-15T10:00:00Z"}, 20)
+	_, err = parse([]string{"--hours", "1", "--since", "2026-05-15T10:00:00Z"})
 	require.Error(t, err)
-	_, _, err = rt.parseAttachmentListFlags("attachments", []string{"positional"}, 20)
+	_, err = parse([]string{"positional"})
 	require.Error(t, err)
-	_, _, err = rt.parseAttachmentListFlags("attachments", []string{"--limit", "-1"}, 20)
+	_, err = parse([]string{"--limit", "-1"})
 	require.Error(t, err)
-	_, _, err = rt.parseAttachmentListFlags("attachments", []string{"--since", "bad"}, 20)
+	_, err = parse([]string{"--since", "bad"})
 	require.Error(t, err)
-	_, _, err = rt.parseAttachmentListFlags("attachments", []string{"--before", "bad"}, 20)
+	_, err = parse([]string{"--before", "bad"})
 	require.Error(t, err)
-	_, _, err = rt.parseAttachmentListFlags("attachments", []string{"--dm", "--guild", "g1"}, 20)
+	_, err = parse([]string{"--dm", "--guild", "g1"})
 	require.Error(t, err)
 
-	require.Equal(t, []string{"--channel", "general", "tail"}, stripFlags([]string{"--force", "--max-bytes", "10", "--channel", "general", "tail"}, map[string]struct{}{"force": {}, "max-bytes": {}}))
 	fs := flag.NewFlagSet("attachments fetch", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	force := fs.Bool("force", false, "")
 	maxBytes := fs.Int64("max-bytes", 0, "")
-	require.NoError(t, parseKnown(fs, []string{"--force", "--max-bytes=10", "--channel", "general"}, attachmentListFlagNames()))
+	opts, err = rt.parseAttachmentListFlags(fs, []string{"--force", "--channel", "general", "--max-bytes=10", "--limit", "5"})
+	require.NoError(t, err)
+	require.Equal(t, "general", opts.Channel)
+	require.Equal(t, 5, opts.Limit)
 	require.True(t, *force)
 	require.Equal(t, int64(10), *maxBytes)
 }
@@ -4608,7 +4609,7 @@ func TestRuntimeHelpersAndSubcommands(t *testing.T) {
 	}
 	require.NoError(t, rt.withServices(false, func() error {
 		require.Equal(t, []string{"g1"}, rt.resolveSyncGuilds("", ""))
-		require.Nil(t, rt.resolveSearchGuilds("", ""))
+		require.Nil(t, requestedGuilds("", ""))
 		require.NoError(t, rt.runMembers([]string{"show", "u1"}))
 		require.NoError(t, rt.runMembers([]string{"search", "pet"}))
 		require.NoError(t, rt.runMembers([]string{"list"}))
