@@ -51,7 +51,7 @@ discrawl search "launch checklist"
 discrawl search --dm "launch checklist"
 ```
 
-Wiretap imports only messages already cached by Discord Desktop; it is not a complete account-history fetch. Direct messages stay local and are excluded from shared snapshots. See [wiretap](docs/commands/wiretap.md) for cache paths and scan controls.
+Wiretap imports messages already cached by Discord Desktop. Direct messages stay local and are excluded from shared snapshots. See [wiretap](docs/commands/wiretap.md) for cache paths and scan controls. If you run without `tail`, [preview change-feed compaction](docs/commands/maintenance.md) to see how many old entries are eligible for removal.
 
 ## Choose an archive source
 
