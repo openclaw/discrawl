@@ -595,6 +595,15 @@ func TestSearchMessagesPrefersRecentMessageIDs(t *testing.T) {
 	require.Contains(t, results[0].Content, "newest")
 }
 
+func seedSearchMessages(t *testing.T, s *Store, base time.Time, messages ...MessageRecord) {
+	t.Helper()
+	for i, m := range messages {
+		m.CreatedAt = base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339Nano)
+		m.NormalizedContent = m.Content
+		require.NoError(t, s.UpsertMessage(t.Context(), m))
+	}
+}
+
 func TestSearchMessagesSemanticRanksAndFilters(t *testing.T) {
 	t.Parallel()
 
@@ -609,71 +618,13 @@ func TestSearchMessagesSemanticRanksAndFilters(t *testing.T) {
 	require.NoError(t, s.UpsertChannel(ctx, ChannelRecord{ID: "c2", GuildID: "g1", Kind: "text", Name: "random", RawJSON: `{}`}))
 	require.NoError(t, s.UpsertChannel(ctx, ChannelRecord{ID: "c3", GuildID: "g2", Kind: "text", Name: "other", RawJSON: `{}`}))
 
-	semanticMessages := []MessageRecord{
-		{
-			ID:                "m1",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u1",
-			MessageType:       0,
-			CreatedAt:         base.Format(time.RFC3339Nano),
-			Content:           "cats and databases",
-			NormalizedContent: "cats and databases",
-			RawJSON:           `{"author":{"username":"Alice"}}`,
-		},
-		{
-			ID:                "m2",
-			GuildID:           "g1",
-			ChannelID:         "c2",
-			ChannelName:       "random",
-			AuthorID:          "u2",
-			MessageType:       0,
-			CreatedAt:         base.Add(time.Minute).Format(time.RFC3339Nano),
-			Content:           "cats but weaker",
-			NormalizedContent: "cats but weaker",
-			RawJSON:           `{"author":{"username":"Bob"}}`,
-		},
-		{
-			ID:                "m3",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u1",
-			MessageType:       0,
-			CreatedAt:         base.Add(2 * time.Minute).Format(time.RFC3339Nano),
-			Content:           "dogs",
-			NormalizedContent: "dogs",
-			RawJSON:           `{"author":{"username":"Alice"}}`,
-		},
-		{
-			ID:                "m4",
-			GuildID:           "g2",
-			ChannelID:         "c3",
-			ChannelName:       "other",
-			AuthorID:          "u3",
-			MessageType:       0,
-			CreatedAt:         base.Add(3 * time.Minute).Format(time.RFC3339Nano),
-			Content:           "other guild cats",
-			NormalizedContent: "other guild cats",
-			RawJSON:           `{"author":{"username":"Carol"}}`,
-		},
-		{
-			ID:                "m5",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u4",
-			MessageType:       0,
-			CreatedAt:         base.Add(4 * time.Minute).Format(time.RFC3339Nano),
-			Content:           "",
-			NormalizedContent: "",
-			RawJSON:           `{"author":{"username":"Empty"}}`,
-		},
-	}
-	for _, message := range semanticMessages {
-		require.NoError(t, s.UpsertMessage(ctx, message))
-	}
+	seedSearchMessages(t, s, base,
+		MessageRecord{ID: "m1", GuildID: "g1", ChannelID: "c1", ChannelName: "general", AuthorID: "u1", Content: "cats and databases", RawJSON: `{"author":{"username":"Alice"}}`},
+		MessageRecord{ID: "m2", GuildID: "g1", ChannelID: "c2", ChannelName: "random", AuthorID: "u2", Content: "cats but weaker", RawJSON: `{"author":{"username":"Bob"}}`},
+		MessageRecord{ID: "m3", GuildID: "g1", ChannelID: "c1", ChannelName: "general", AuthorID: "u1", Content: "dogs", RawJSON: `{"author":{"username":"Alice"}}`},
+		MessageRecord{ID: "m4", GuildID: "g2", ChannelID: "c3", ChannelName: "other", AuthorID: "u3", Content: "other guild cats", RawJSON: `{"author":{"username":"Carol"}}`},
+		MessageRecord{ID: "m5", GuildID: "g1", ChannelID: "c1", ChannelName: "general", AuthorID: "u4", RawJSON: `{"author":{"username":"Empty"}}`},
+	)
 	require.NoError(t, insertTestEmbedding(ctx, s, "m1", "ollama", "nomic-embed-text", []float32{1, 0}))
 	require.NoError(t, insertTestEmbedding(ctx, s, "m2", "ollama", "nomic-embed-text", []float32{0.9, 0.1}))
 	require.NoError(t, insertTestEmbedding(ctx, s, "m3", "ollama", "nomic-embed-text", []float32{0, 1}))
@@ -757,46 +708,13 @@ func TestSearchMessagesSemanticTurboVecBackend(t *testing.T) {
 	base := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
 	require.NoError(t, s.UpsertGuild(ctx, GuildRecord{ID: "g1", Name: "Guild", RawJSON: `{}`}))
 	require.NoError(t, s.UpsertChannel(ctx, ChannelRecord{ID: "c1", GuildID: "g1", Kind: "text", Name: "general", RawJSON: `{}`}))
-	messages := []MessageRecord{
-		{
-			ID:                "best",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u1",
-			MessageType:       0,
-			CreatedAt:         base.Format(time.RFC3339Nano),
-			Content:           "best vector match",
-			NormalizedContent: "best vector match",
-			RawJSON:           `{}`,
-		},
-		{
-			ID:                "second",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u1",
-			MessageType:       0,
-			CreatedAt:         base.Add(time.Minute).Format(time.RFC3339Nano),
-			Content:           "second vector match",
-			NormalizedContent: "second vector match",
-			RawJSON:           `{}`,
-		},
-		{
-			ID:                "other",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u1",
-			MessageType:       0,
-			CreatedAt:         base.Add(2 * time.Minute).Format(time.RFC3339Nano),
-			Content:           "orthogonal vector",
-			NormalizedContent: "orthogonal vector",
-			RawJSON:           `{}`,
-		},
-	}
-	for _, message := range messages {
-		require.NoError(t, s.UpsertMessage(ctx, message))
+	for i, row := range []struct{ id, text string }{
+		{"best", "best vector match"},
+		{"second", "second vector match"},
+		{"other", "orthogonal vector"},
+	} {
+		created := base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339Nano)
+		require.NoError(t, s.UpsertMessage(ctx, msgAt(row.id, "c1", created, row.text)))
 	}
 	require.NoError(t, insertTestEmbedding(ctx, s, "best", "ollama", "nomic-embed-text", []float32{1, 0, 0, 0, 0, 0, 0, 0}))
 	require.NoError(t, insertTestEmbedding(ctx, s, "second", "ollama", "nomic-embed-text", []float32{0.8, 0.2, 0, 0, 0, 0, 0, 0}))
@@ -1077,47 +995,11 @@ func TestSearchMessagesHybridFusesAndDeduplicates(t *testing.T) {
 	require.NoError(t, s.UpsertGuild(ctx, GuildRecord{ID: "g1", Name: "Guild", RawJSON: `{}`}))
 	require.NoError(t, s.UpsertChannel(ctx, ChannelRecord{ID: "c1", GuildID: "g1", Kind: "text", Name: "general", RawJSON: `{}`}))
 
-	messages := []MessageRecord{
-		{
-			ID:                "m3",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u1",
-			MessageType:       0,
-			CreatedAt:         base.Format(time.RFC3339Nano),
-			Content:           "panic stack trace",
-			NormalizedContent: "panic stack trace",
-			RawJSON:           `{"author":{"username":"Alice"}}`,
-		},
-		{
-			ID:                "m2",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u2",
-			MessageType:       0,
-			CreatedAt:         base.Add(time.Minute).Format(time.RFC3339Nano),
-			Content:           "database worker stalled",
-			NormalizedContent: "database worker stalled",
-			RawJSON:           `{"author":{"username":"Bob"}}`,
-		},
-		{
-			ID:                "m1",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u3",
-			MessageType:       0,
-			CreatedAt:         base.Add(2 * time.Minute).Format(time.RFC3339Nano),
-			Content:           "panic database lock",
-			NormalizedContent: "panic database lock",
-			RawJSON:           `{"author":{"username":"Carol"}}`,
-		},
-	}
-	for _, message := range messages {
-		require.NoError(t, s.UpsertMessage(ctx, message))
-	}
+	seedSearchMessages(t, s, base,
+		MessageRecord{ID: "m3", GuildID: "g1", ChannelID: "c1", ChannelName: "general", AuthorID: "u1", Content: "panic stack trace", RawJSON: `{"author":{"username":"Alice"}}`},
+		MessageRecord{ID: "m2", GuildID: "g1", ChannelID: "c1", ChannelName: "general", AuthorID: "u2", Content: "database worker stalled", RawJSON: `{"author":{"username":"Bob"}}`},
+		MessageRecord{ID: "m1", GuildID: "g1", ChannelID: "c1", ChannelName: "general", AuthorID: "u3", Content: "panic database lock", RawJSON: `{"author":{"username":"Carol"}}`},
+	)
 	require.NoError(t, insertTestEmbedding(ctx, s, "m1", "ollama", "nomic-embed-text", []float32{0.9, 0.1}))
 	require.NoError(t, insertTestEmbedding(ctx, s, "m2", "ollama", "nomic-embed-text", []float32{1, 0}))
 	require.NoError(t, insertTestEmbedding(ctx, s, "m3", "ollama", "nomic-embed-text", []float32{0, 1}))
@@ -2339,81 +2221,20 @@ func TestSearchMessagesTreatsFTSSyntaxAsTerms(t *testing.T) {
 
 	require.NoError(t, s.UpsertChannel(ctx, ChannelRecord{ID: "c1", GuildID: "g1", Kind: "text", Name: "general", RawJSON: `{}`}))
 
-	for _, record := range []MessageRecord{
-		{
-			ID:                "and-exact",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u1",
-			AuthorName:        "Peter",
-			CreatedAt:         "2026-04-25T12:00:00Z",
-			Content:           "AND",
-			NormalizedContent: "AND",
-			RawJSON:           `{"author":{"username":"Peter"}}`,
-		},
-		{
-			ID:                "and-lower",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u2",
-			AuthorName:        "Other",
-			CreatedAt:         "2026-04-25T12:01:00Z",
-			Content:           "alpha and beta",
-			NormalizedContent: "alpha and beta",
-			RawJSON:           `{"author":{"username":"Other"}}`,
-		},
-		{
-			ID:                "and-absent",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u3",
-			AuthorName:        "Another",
-			CreatedAt:         "2026-04-25T12:02:00Z",
-			Content:           "alpha beta",
-			NormalizedContent: "alpha beta",
-			RawJSON:           `{"author":{"username":"Another"}}`,
-		},
-		{
-			ID:                "panic-token",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u4",
-			AuthorName:        "Ops",
-			CreatedAt:         "2026-04-25T12:03:00Z",
-			Content:           "panic",
-			NormalizedContent: "panic",
-			RawJSON:           `{"author":{"username":"Ops"}}`,
-		},
-		{
-			ID:                "panic-prefix",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u5",
-			AuthorName:        "Ops",
-			CreatedAt:         "2026-04-25T12:04:00Z",
-			Content:           "panicked",
-			NormalizedContent: "panicked",
-			RawJSON:           `{"author":{"username":"Ops"}}`,
-		},
-		{
-			ID:                "panic-star",
-			GuildID:           "g1",
-			ChannelID:         "c1",
-			ChannelName:       "general",
-			AuthorID:          "u6",
-			AuthorName:        "Ops",
-			CreatedAt:         "2026-04-25T12:05:00Z",
-			Content:           "panic*",
-			NormalizedContent: "panic*",
-			RawJSON:           `{"author":{"username":"Ops"}}`,
-		},
+	base := time.Date(2026, 4, 25, 12, 0, 0, 0, time.UTC)
+	for i, row := range []struct{ id, author, text string }{
+		{"and-exact", "Peter", "AND"},
+		{"and-lower", "Other", "alpha and beta"},
+		{"and-absent", "Another", "alpha beta"},
+		{"panic-token", "Ops", "panic"},
+		{"panic-prefix", "Ops", "panicked"},
+		{"panic-star", "Ops", "panic*"},
 	} {
-		require.NoError(t, s.UpsertMessage(ctx, record))
+		created := base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339)
+		m := msgAt(row.id, "c1", created, row.text)
+		m.AuthorID, m.AuthorName = "u"+strconv.Itoa(i+1), row.author
+		m.RawJSON = `{"author":{"username":` + strconv.Quote(row.author) + `}}`
+		require.NoError(t, s.UpsertMessage(ctx, m))
 	}
 
 	results, err := s.SearchMessages(ctx, SearchOptions{Query: "AND", Limit: 10})

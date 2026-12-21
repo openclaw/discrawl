@@ -12,6 +12,30 @@ import (
 	"github.com/openclaw/discrawl/internal/store"
 )
 
+func historyMessage(id string, at time.Time) *discordgo.Message {
+	return &discordgo.Message{
+		ID: id, GuildID: "g1", ChannelID: "c1", Content: "msg-" + id, Timestamp: at,
+		Author: &discordgo.User{ID: "u1", Username: "user"},
+	}
+}
+
+func historyClient(messages ...*discordgo.Message) *fakeClient {
+	client := newGuildTestClient()
+	client.channels = map[string][]*discordgo.Channel{
+		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
+	}
+	client.messages = map[string][]*discordgo.Message{"c1": messages}
+	return client
+}
+
+func backfillClient(oldest int) *fakeClient {
+	messages := make([]*discordgo.Message, 0, 251-oldest)
+	for id := 250; id >= oldest; id-- {
+		messages = append(messages, historyMessage(fmt.Sprintf("%03d", id), time.Now().UTC()))
+	}
+	return historyClient(messages...)
+}
+
 func TestSyncFullBackfillResumesFromCheckpoint(t *testing.T) {
 	t.Parallel()
 
@@ -19,25 +43,7 @@ func TestSyncFullBackfillResumesFromCheckpoint(t *testing.T) {
 	s := openTestStore(t, ctx)
 	defer func() { _ = s.Close() }()
 
-	messages := make([]*discordgo.Message, 0, 150)
-	for id := 250; id >= 101; id-- {
-		messages = append(messages, &discordgo.Message{
-			ID:        fmt.Sprintf("%03d", id),
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   fmt.Sprintf("msg-%03d", id),
-			Timestamp: time.Now().UTC(),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		})
-	}
-
-	client := newGuildTestClient()
-	client.channels = map[string][]*discordgo.Channel{
-		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
-	}
-	client.messages = map[string][]*discordgo.Message{
-		"c1": messages,
-	}
+	client := backfillClient(101)
 	client.beforeErrors = map[string]map[string]error{
 		"c1": {"151": context.DeadlineExceeded},
 	}
@@ -98,25 +104,7 @@ func TestSyncFullBackfillDoesNotRegressLatestPointer(t *testing.T) {
 	require.NoError(t, s.SetSyncState(ctx, channelLatestScope("c1"), "250"))
 	require.NoError(t, s.SetSyncState(ctx, channelBackfillScope("c1"), "200"))
 
-	messages := make([]*discordgo.Message, 0, 250)
-	for id := 250; id >= 1; id-- {
-		messages = append(messages, &discordgo.Message{
-			ID:        fmt.Sprintf("%03d", id),
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   fmt.Sprintf("msg-%03d", id),
-			Timestamp: time.Now().UTC(),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		})
-	}
-
-	client := newGuildTestClient()
-	client.channels = map[string][]*discordgo.Channel{
-		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
-	}
-	client.messages = map[string][]*discordgo.Message{
-		"c1": messages,
-	}
+	client := backfillClient(1)
 	client.beforeErrors = map[string]map[string]error{
 		"c1": {"100": context.DeadlineExceeded},
 	}
@@ -189,23 +177,11 @@ func TestSyncFullBackfillLargeResumeDoesNotRecrawlHeadSpan(t *testing.T) {
 
 	messages := make([]*discordgo.Message, 0, totalMessages)
 	for id := totalMessages; id >= 1; id-- {
-		messages = append(messages, &discordgo.Message{
-			ID:        syntheticSnowflakeID(id),
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   fmt.Sprintf("msg-%d", id),
-			Timestamp: time.Now().UTC(),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		})
+		msg := historyMessage(syntheticSnowflakeID(id), time.Now().UTC())
+		msg.Content = fmt.Sprintf("msg-%d", id)
+		messages = append(messages, msg)
 	}
-
-	client := newGuildTestClient()
-	client.channels = map[string][]*discordgo.Channel{
-		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
-	}
-	client.messages = map[string][]*discordgo.Message{
-		"c1": messages,
-	}
+	client := historyClient(messages...)
 	client.beforeErrors = map[string]map[string]error{
 		"c1": {interruptBeforeID: context.DeadlineExceeded},
 	}
@@ -279,25 +255,7 @@ func TestSyncFullSeedsBackfillFromStoredMessages(t *testing.T) {
 		}))
 	}
 
-	messages := make([]*discordgo.Message, 0, 150)
-	for id := 250; id >= 101; id-- {
-		messages = append(messages, &discordgo.Message{
-			ID:        fmt.Sprintf("%03d", id),
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   fmt.Sprintf("msg-%03d", id),
-			Timestamp: time.Now().UTC(),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		})
-	}
-
-	client := newGuildTestClient()
-	client.channels = map[string][]*discordgo.Channel{
-		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
-	}
-	client.messages = map[string][]*discordgo.Message{
-		"c1": messages,
-	}
+	client := backfillClient(101)
 
 	svc := New(client, s, nil)
 	stats, err := svc.Sync(ctx, SyncOptions{Full: true, Concurrency: 1})
@@ -336,20 +294,7 @@ func TestSyncMarksLegacyLatestStateAsComplete(t *testing.T) {
 	}))
 	require.NoError(t, s.SetSyncState(ctx, channelLatestScope("c1"), "250"))
 
-	client := newGuildTestClient()
-	client.channels = map[string][]*discordgo.Channel{
-		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
-	}
-	client.messages = map[string][]*discordgo.Message{
-		"c1": {{
-			ID:        "250",
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   "msg-250",
-			Timestamp: time.Now().UTC(),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		}},
-	}
+	client := historyClient(historyMessage("250", time.Now().UTC()))
 
 	svc := New(client, s, nil)
 	stats, err := svc.Sync(ctx, SyncOptions{Full: true, Concurrency: 1})
@@ -406,38 +351,11 @@ func TestSyncSinceLimitsInitialBootstrap(t *testing.T) {
 
 	now := time.Now().UTC()
 	cutoff := now.Add(-3 * time.Hour)
-	client := newGuildTestClient()
-	client.channels = map[string][]*discordgo.Channel{
-		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
-	}
-	client.messages = map[string][]*discordgo.Message{
-		"c1": {
-			{
-				ID:        "300",
-				GuildID:   "g1",
-				ChannelID: "c1",
-				Content:   "msg-300",
-				Timestamp: now.Add(-1 * time.Hour),
-				Author:    &discordgo.User{ID: "u1", Username: "user"},
-			},
-			{
-				ID:        "200",
-				GuildID:   "g1",
-				ChannelID: "c1",
-				Content:   "msg-200",
-				Timestamp: now.Add(-2 * time.Hour),
-				Author:    &discordgo.User{ID: "u1", Username: "user"},
-			},
-			{
-				ID:        "100",
-				GuildID:   "g1",
-				ChannelID: "c1",
-				Content:   "msg-100",
-				Timestamp: now.Add(-5 * time.Hour),
-				Author:    &discordgo.User{ID: "u1", Username: "user"},
-			},
-		},
-	}
+	client := historyClient(
+		historyMessage("300", now.Add(-time.Hour)),
+		historyMessage("200", now.Add(-2*time.Hour)),
+		historyMessage("100", now.Add(-5*time.Hour)),
+	)
 
 	svc := New(client, s, nil)
 	stats, err := svc.Sync(ctx, SyncOptions{Since: cutoff})
@@ -470,56 +388,13 @@ func TestSyncFullSinceStopsBackfillAtCutoff(t *testing.T) {
 
 	now := time.Now().UTC()
 	cutoff := now.Add(-4 * time.Hour)
-	messages := []*discordgo.Message{
-		{
-			ID:        "300",
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   "msg-300",
-			Timestamp: now.Add(-1 * time.Hour),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		},
-		{
-			ID:        "250",
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   "msg-250",
-			Timestamp: now.Add(-2 * time.Hour),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		},
-		{
-			ID:        "200",
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   "msg-200",
-			Timestamp: now.Add(-3 * time.Hour),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		},
-		{
-			ID:        "150",
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   "msg-150",
-			Timestamp: now.Add(-4 * time.Hour),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		},
-		{
-			ID:        "100",
-			GuildID:   "g1",
-			ChannelID: "c1",
-			Content:   "msg-100",
-			Timestamp: now.Add(-5 * time.Hour),
-			Author:    &discordgo.User{ID: "u1", Username: "user"},
-		},
-	}
-
-	client := newGuildTestClient()
-	client.channels = map[string][]*discordgo.Channel{
-		"g1": {{ID: "c1", GuildID: "g1", Name: "general", Type: discordgo.ChannelTypeGuildText}},
-	}
-	client.messages = map[string][]*discordgo.Message{
-		"c1": messages,
-	}
+	client := historyClient(
+		historyMessage("300", now.Add(-time.Hour)),
+		historyMessage("250", now.Add(-2*time.Hour)),
+		historyMessage("200", now.Add(-3*time.Hour)),
+		historyMessage("150", now.Add(-4*time.Hour)),
+		historyMessage("100", now.Add(-5*time.Hour)),
+	)
 
 	svc := New(client, s, nil)
 	stats, err := svc.Sync(ctx, SyncOptions{Full: true, Since: cutoff, Concurrency: 1})

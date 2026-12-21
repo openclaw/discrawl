@@ -19,12 +19,9 @@ const (
 	tailMessageFailureOperation     = "tail_message"
 	tailMessageFailureRelatedKind   = "message_event"
 	tailMessageFailureLedgerTimeout = 250 * time.Millisecond
-)
-
-var (
-	errTailMessageHandlerReturned = errors.New("tail message handler returned an error")
-	errTailMessageHandlerPanic    = errors.New("tail message handler panicked")
-	errTailMessageHandlerTimeout  = errors.New("tail message handler timed out")
+	durableNone                     = "none"
+	durableLedger                   = "ledger"
+	durableFallback                 = "fallback"
 )
 
 func (s *Syncer) recordChannelFailure(ctx context.Context, guildID, channelID string, failure error) error {
@@ -33,21 +30,14 @@ func (s *Syncer) recordChannelFailure(ctx context.Context, guildID, channelID st
 	}
 	ledgerCtx, cancel := failureLedgerContext(ctx)
 	defer cancel()
-	if errors.Is(failure, store.ErrCollectionScope) {
-		// Leaving collection scope is a policy outcome, not a retryable
-		// failure: resolve pending channel work instead of degrading status.
-		return s.store.ResolveFailureWithReason(ledgerCtx, store.FailureRef{
-			Operation: syncMessagesFailureOperation,
-			Source:    "discord",
-			GuildID:   guildID,
-			ChannelID: channelID,
-		}, "excluded_by_collection_policy")
-	}
 	ref := store.FailureRef{
 		Operation: syncMessagesFailureOperation,
 		Source:    "discord",
 		GuildID:   guildID,
 		ChannelID: channelID,
+	}
+	if errors.Is(failure, store.ErrCollectionScope) {
+		return s.store.ResolveFailureWithReason(ledgerCtx, ref, "excluded_by_collection_policy")
 	}
 	// Record first so the failure history keeps every observation, then
 	// settle a corroborated Unknown Channel answer as a provider outcome.
@@ -94,7 +84,7 @@ func withFailureRecordError(failure, recordErr error) error {
 }
 
 func (t *tailHandler) RecordTailFailure(failure discordclient.TailFailure) error {
-	eventKind, messageEvent := normalizeTailMessageEventKind(failure.EventType)
+	eventKind, messageEvent := store.NormalizeTailMessageEventKind(failure.EventType)
 	if !messageEvent {
 		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(failure.EventType)), "MESSAGE_") {
 			return errors.New("record tail message failure: unsupported event type")
@@ -115,10 +105,11 @@ func (t *tailHandler) RecordTailFailure(failure discordclient.TailFailure) error
 		}
 		return t.store.RecordFailure(ctx, ref, errors.New(cause))
 	}
-	failureKind, durableFailure, ok := tailMessageFailureSentinel(failure.Kind)
+	failureKind, description, ok := store.TailMessageFailureDetails(failure.Kind)
 	if !ok {
 		return errors.New("record tail message failure: unsupported failure kind")
 	}
+	durableFailure := errors.New(description)
 	if failure.Code != "" {
 		durableFailure = fmt.Errorf("%w (%s)", durableFailure, failure.Code)
 	}
@@ -129,15 +120,7 @@ func (t *tailHandler) RecordTailFailure(failure discordclient.TailFailure) error
 		return errors.New("record tail message failure: missing store")
 	}
 
-	ref := store.FailureRef{
-		Operation:   tailMessageFailureOperation,
-		Source:      "discord",
-		GuildID:     failure.GuildID,
-		ChannelID:   failure.ChannelID,
-		MessageID:   failure.MessageID,
-		RelatedKind: tailMessageFailureRelatedKind,
-		RelatedID:   eventKind,
-	}
+	ref := tailMessageFailureIdentity(failure.GuildID, failure.ChannelID, failure.MessageID, eventKind)
 	fallback := store.TailMessageFailureFallback{
 		EventKind:   eventKind,
 		FailureKind: failureKind,
@@ -150,81 +133,53 @@ func (t *tailHandler) RecordTailFailure(failure discordclient.TailFailure) error
 		diagnostics     store.FailurePersistenceDiagnostics
 		ledgerElapsed   time.Duration
 		fallbackElapsed time.Duration
-		ledgerAttempted bool
-		ledgerPersisted bool
-		fallbackTried   bool
-		fallbackSaved   bool
 	)
+	durablePath := durableNone
 	if !failure.ForceFallback {
-		ledgerAttempted = true
 		ledgerStartedAt := time.Now()
-		ledgerCtx, cancel := context.WithTimeout(context.Background(), t.tailFailureLedgerTimeout())
+		timeout := t.failureLedgerTimeout
+		if timeout <= 0 {
+			timeout = tailMessageFailureLedgerTimeout
+		}
+		ledgerCtx, cancel := context.WithTimeout(context.Background(), timeout)
 		var ledgerErr error
 		diagnostics, ledgerErr = t.store.RecordFailureWithMessageScopeTimed(ledgerCtx, ref, durableFailure)
 		cancel()
 		ledgerElapsed = time.Since(ledgerStartedAt)
-		ledgerPersisted = ledgerErr == nil
+		if ledgerErr == nil {
+			durablePath = durableLedger
+		}
 	}
-	if failure.ForceFallback || !ledgerPersisted {
-		fallbackTried = true
+	if durablePath == durableNone {
 		fallbackStartedAt := time.Now()
-		fallbackErr := t.store.PersistTailMessageFailureFallback(fallback)
+		if err := t.store.PersistTailMessageFailureFallback(fallback); err == nil {
+			durablePath = durableFallback
+		}
 		fallbackElapsed = time.Since(fallbackStartedAt)
-		fallbackSaved = fallbackErr == nil
 	}
-	t.logTailFailureDurability(
-		failure,
-		eventKind,
-		failureKind,
-		diagnostics,
-		ledgerElapsed,
-		fallbackElapsed,
-		ledgerAttempted,
-		ledgerPersisted,
-		fallbackTried,
-		fallbackSaved,
-	)
-	if ledgerPersisted || fallbackSaved {
-		return nil
+	t.logTailFailureDurability(failure, fallback, durablePath, diagnostics, ledgerElapsed, fallbackElapsed)
+	if durablePath == durableNone {
+		return errors.New("record tail message failure: no durable path succeeded")
 	}
-	return errors.New("record tail message failure: no durable path succeeded")
-}
-
-func (t *tailHandler) tailFailureLedgerTimeout() time.Duration {
-	if t != nil && t.failureLedgerTimeout > 0 {
-		return t.failureLedgerTimeout
-	}
-	return tailMessageFailureLedgerTimeout
+	return nil
 }
 
 func (t *tailHandler) logTailFailureDurability(
 	failure discordclient.TailFailure,
-	eventKind string,
-	failureKind string,
+	identity store.TailMessageFailureFallback,
+	durablePath string,
 	diagnostics store.FailurePersistenceDiagnostics,
-	ledgerElapsed time.Duration,
-	fallbackElapsed time.Duration,
-	ledgerAttempted bool,
-	ledgerPersisted bool,
-	fallbackAttempted bool,
-	fallbackPersisted bool,
+	ledgerElapsed, fallbackElapsed time.Duration,
 ) {
-	if t == nil || t.logger == nil {
+	if t.logger == nil {
 		return
-	}
-	durablePath := "none"
-	switch {
-	case ledgerPersisted:
-		durablePath = "ledger"
-	case fallbackPersisted:
-		durablePath = "fallback"
 	}
 	t.logger.LogAttrs(
 		context.Background(),
 		slog.LevelWarn,
 		"tail message failure durability",
-		slog.String("event_type", eventKind),
-		slog.String("failure_kind", failureKind),
+		slog.String("event_type", identity.EventKind),
+		slog.String("failure_kind", identity.FailureKind),
 		slog.String("guild_id", failure.GuildID),
 		slog.String("channel_id", failure.ChannelID),
 		slog.String("message_id", failure.MessageID),
@@ -234,16 +189,16 @@ func (t *tailHandler) logTailFailureDurability(
 		slog.String("join_outcome", safeTailFailureJoinOutcome(failure.JoinOutcome)),
 		slog.Duration("join_elapsed", failure.JoinElapsed),
 		slog.Bool("forced_fallback", failure.ForceFallback),
-		slog.Bool("ledger_attempted", ledgerAttempted),
-		slog.Bool("ledger_persisted", ledgerPersisted),
+		slog.Bool("ledger_attempted", !failure.ForceFallback),
+		slog.Bool("ledger_persisted", durablePath == durableLedger),
 		slog.Duration("sql_pool_wait", diagnostics.PoolWait),
 		slog.Duration("db_elapsed", diagnostics.DBElapsed),
 		slog.Duration("ledger_elapsed", ledgerElapsed),
 		slog.Time("ledger_deadline", diagnostics.ContextDeadline),
 		slog.Int("sqlite_code", diagnostics.SQLiteCode),
 		slog.Int("sqlite_category", diagnostics.SQLiteCategory),
-		slog.Bool("fallback_attempted", fallbackAttempted),
-		slog.Bool("fallback_persisted", fallbackPersisted),
+		slog.Bool("fallback_attempted", durablePath != durableLedger),
+		slog.Bool("fallback_persisted", durablePath == durableFallback),
 		slog.Duration("fallback_elapsed", fallbackElapsed),
 		slog.String("durable_path", durablePath),
 	)
@@ -277,32 +232,6 @@ func safeTailFailureJoinOutcome(outcome discordclient.TailFailureJoinOutcome) st
 	}
 }
 
-func normalizeTailMessageEventKind(eventType string) (string, bool) {
-	eventType = strings.ToLower(strings.TrimSpace(eventType))
-	eventType = strings.TrimPrefix(eventType, "message_")
-	switch eventType {
-	case "create", "update", "delete":
-		return eventType, true
-	default:
-		return "", false
-	}
-}
-
-func tailMessageFailureSentinel(kind string) (string, error, bool) {
-	kind = strings.ToLower(strings.TrimSpace(kind))
-	kind = strings.ReplaceAll(kind, "-", "_")
-	switch kind {
-	case "returned_error":
-		return kind, errTailMessageHandlerReturned, true
-	case "panic":
-		return kind, errTailMessageHandlerPanic, true
-	case "timeout":
-		return kind, errTailMessageHandlerTimeout, true
-	default:
-		return "", nil, false
-	}
-}
-
 func tailMessageFailureIdentity(guildID, channelID, messageID, eventKind string) store.FailureRef {
 	return store.FailureRef{
 		Operation:   tailMessageFailureOperation,
@@ -320,7 +249,7 @@ func (t *tailHandler) resolveMessageFailure(ctx context.Context, guildID, channe
 		return nil
 	}
 	discordclient.UpdateTailFailureStage(ctx, discordclient.TailFailureStageFailureResolution)
-	eventKind, ok := normalizeTailMessageEventKind(eventKind)
+	eventKind, ok := store.NormalizeTailMessageEventKind(eventKind)
 	if !ok {
 		return errors.New("resolve tail message failure: unsupported event type")
 	}
