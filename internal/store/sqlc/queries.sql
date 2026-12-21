@@ -384,7 +384,14 @@ from messages
 where id = ?;
 
 -- name: MessageEventExists :one
-select exists(select 1 from message_events where message_id = ? and event_type = ? and payload_json = ?);
+select exists(
+    select 1 from message_events
+    where message_id = sqlc.arg(message_id) and event_type = sqlc.arg(event_type)
+      and (payload_json = sqlc.arg(payload_json) or
+           case when event_type = 'wiretap' and guild_id = '@me' and json_valid(payload_json)
+                then json_set(payload_json, '$.guild_id', '@me') = sqlc.arg(payload_json)
+                else 0 end)
+);
 
 -- name: CountEmbeddingJobsByMessage :one
 select count(*) as count

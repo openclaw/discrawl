@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -49,7 +50,8 @@ func scanAndImport(ctx context.Context, st *store.Store, opts Options, state sca
 		return stats, ignoreCacheFileError(err)
 	}
 	defer func() { _ = rootFS.Close() }()
-	contextFiles, cacheFiles, hintFiles, err := discoverCandidates(ctx, root, rootFS, opts, state, &stats)
+	run := newImportRun(ctx, st, opts, state, rootFS, &stats)
+	contextFiles, cacheFiles, err := discoverCandidates(ctx, root, rootFS, opts, state, run.base, &stats)
 	if err != nil {
 		stats.FinishedAt = now().UTC()
 		return stats, err
@@ -61,13 +63,12 @@ func scanAndImport(ctx context.Context, st *store.Store, opts Options, state sca
 			return stats, err
 		}
 	}
-	run := newImportRun(ctx, st, opts, state, rootFS, &stats)
-	if err := run.scanContext(contextFiles); err != nil {
+	if err := collectCacheRouteHints(ctx, rootFS, cacheFiles, run.base); err != nil {
 		stats.FinishedAt = now().UTC()
 		return stats, err
 	}
-	routeHintFiles := append(append(make([]fileCandidate, 0, len(cacheFiles)+len(hintFiles)), cacheFiles...), hintFiles...)
-	if err := collectCacheRouteHints(ctx, rootFS, routeHintFiles, run.base); err != nil {
+	run.base.moreBatches = len(cacheFiles) > 0
+	if err := run.scanBatch(contextFiles, run.base, false); err != nil {
 		stats.FinishedAt = now().UTC()
 		return stats, err
 	}
@@ -75,7 +76,14 @@ func scanAndImport(ctx context.Context, st *store.Store, opts Options, state sca
 		stats.FinishedAt = now().UTC()
 		return stats, err
 	}
-	if err := run.retryPending(); err != nil {
+	// Wait for all channel details before using a navigation hint to change
+	// the scope of an existing conversation.
+	scopeChanged, err := writeRouteCorrections(ctx, st, run.base.routes, run.channelLookup, opts.DryRun)
+	if err != nil {
+		stats.FinishedAt = now().UTC()
+		return stats, err
+	}
+	if err := run.retryPending(scopeChanged); err != nil {
 		stats.FinishedAt = now().UTC()
 		return stats, err
 	}
@@ -96,7 +104,8 @@ func scanAndImport(ctx context.Context, st *store.Store, opts Options, state sca
 	return stats, nil
 }
 
-func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, snapshot, scanTotals, error) {
+func scanFullCache(ctx context.Context, st *store.Store, opts Options, state scanState) (Stats, snapshot, scanTotals, error) {
+	state.channels = maps.Clone(state.channels)
 	totals := newScanTotals()
 	now := opts.Now
 	if now == nil {
@@ -112,7 +121,8 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 	}
 	stats := Stats{Path: root, FullCache: true, StartedAt: now().UTC()}
 	snap := newSnapshot()
-	messageSources := map[string][]string{}
+	messageSources := map[string][]messageSource{}
+	channelSources := map[string][]string{}
 	rootFS, err := os.OpenRoot(root)
 	if err != nil {
 		stats.FinishedAt = now().UTC()
@@ -155,10 +165,7 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 		if previous, ok := state.previous[relKey]; ok && sameFileFingerprint(previous, fingerprint) && isImportedFingerprint(previous) {
 			state.current[relKey] = previous
 			stats.FilesUnchanged++
-			// Completed icon files still prove group DM routes for pending pages.
-			if prefix, err := readFilePrefix(rootFS, relPath); err == nil && channelIconRouteRE.Match(prefix) {
-				collectChannelRoutes(snap, bytes.ToValidUTF8(prefix, nil))
-			}
+			previous.restoreRoutes(snap)
 			return nil
 		}
 		state.current[relKey] = skippedFingerprint(fingerprint)
@@ -167,30 +174,47 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 			stats.FilesSkipped++
 			return ignoreCacheFileError(err)
 		}
-		// Share channel context while retaining each message's source files.
 		fileSnap := snap
 		fileSnap.messages = make(map[string]store.MessageMutation)
-		if err := scanFileData(ctx, data, info, maxBytes, fileSnap, state.channels, &stats); err != nil {
+		fileSnap.pendingChannels = make(map[string]store.ChannelRecord)
+		fileSnap.startFile(state.previous[relKey], fingerprint)
+		if err := scanFileData(ctx, data, info, maxBytes, fileSnap, state.channels, &stats, &fingerprint); err != nil {
 			return err
 		}
-		for id, message := range fileSnap.messages {
-			snap.messages[id] = message
-			messageSources[id] = append(messageSources[id], relKey)
+		snap.mergeFileMessages(fileSnap, messageSources, relKey)
+		for id, channel := range fileSnap.pendingChannels {
+			snap.pendingChannels[id] = mergeChannelRecord(snap.pendingChannels[id], channel)
+			channelSources[id] = append(channelSources[id], relKey)
 		}
 		state.current[relKey] = importedFingerprint(fingerprint)
 		return nil
 	}); err != nil {
 		return stats, snap, totals, err
 	}
+	if err := resolveStoredScope(ctx, st, snap, state.channels); err != nil {
+		return stats, snap, totals, err
+	}
+	if err := applyDMRoutes(ctx, st, snap, state.channels); err != nil {
+		return stats, snap, totals, err
+	}
 	pending := map[string][]string{}
 	for id := range finalizeSnapshot(snap, state.channels, totals, &stats, true) {
-		for _, key := range messageSources[id] {
-			pending[key] = append(pending[key], id)
+		for _, source := range messageSources[id] {
+			pending[source.key] = append(pending[source.key], id)
+		}
+	}
+	snap.selectEvents(messageSources, nil)
+	for id := range snap.pendingChannels {
+		for _, key := range channelSources[id] {
+			pending[key] = append(pending[key], pendingChannelPrefix+id)
 		}
 	}
 	for key, ids := range pending {
 		sort.Strings(ids)
 		fingerprint := skippedFingerprint(state.current[key])
+		// A full scan publishes events even for partially resolved files.
+		// Remember that transition once when switching from incremental mode.
+		fingerprint.Status = fileStatusFullPending
 		fingerprint.PendingIDs = strings.Join(ids, ",")
 		state.current[key] = fingerprint
 	}
@@ -198,12 +222,9 @@ func scanFullCache(ctx context.Context, opts Options, state scanState) (Stats, s
 	return stats, snap, totals, nil
 }
 
-func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts Options, state scanState, stats *Stats) ([]fileCandidate, []fileCandidate, []fileCandidate, error) {
+func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts Options, state scanState, snap snapshot, stats *Stats) ([]fileCandidate, []fileCandidate, error) {
 	var contextFiles []fileCandidate
 	var cacheFiles []fileCandidate
-	// hintFiles are completed cache files whose route hints still classify
-	// messages in other files, such as a group DM icon cached before its pages.
-	var hintFiles []fileCandidate
 	maxBytes := opts.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxFileBytes
@@ -251,15 +272,14 @@ func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts 
 		}
 		if candidate.source == fileSourceCacheData {
 			if previous, ok := state.previous[relKey]; ok && sameFileFingerprint(previous, fingerprint) {
+				// Earlier batches may checkpoint v4 before this file is rechecked.
 				state.current[relKey] = previous
 				if isImportedFingerprint(previous) {
 					stats.FilesUnchanged++
-					if ok, err := cacheFileHasChannelIconHint(rootFS, relPath); err == nil && ok {
-						hintFiles = append(hintFiles, candidate)
-					}
+					previous.restoreRoutes(snap)
 					return nil
 				}
-				if previous.PendingIDs != "" {
+				if previous.Status == fileStatusRecheck || previous.PendingIDs != "" {
 					cacheFiles = append(cacheFiles, candidate)
 					return nil
 				}
@@ -283,65 +303,90 @@ func discoverCandidates(ctx context.Context, root string, rootFS *os.Root, opts 
 		if previous, ok := state.previous[relKey]; ok && sameFileFingerprint(previous, fingerprint) && isImportedFingerprint(previous) {
 			state.current[relKey] = previous
 			stats.FilesUnchanged++
+			previous.restoreRoutes(snap)
 			return nil
 		}
 		contextFiles = append(contextFiles, candidate)
 		return nil
 	})
-	return contextFiles, cacheFiles, hintFiles, err
+	return contextFiles, cacheFiles, err
 }
 
-// scannedFiles associates each message with every successfully read candidate
-// that contributed it, including duplicate copies of a pending message.
+type messageSource struct {
+	key       string
+	payload   string
+	channelID string
+	guildID   string
+}
+
 type scannedFiles struct {
 	files          []fileCandidate
-	messageSources map[string][]string
+	messageSources map[string][]messageSource
+	channelSources map[string][]string
 }
 
-func scanCandidates(ctx context.Context, rootFS *os.Root, opts Options, candidates []fileCandidate, snap snapshot, channelLookup map[string]store.ChannelRecord, stats *Stats) (scannedFiles, error) {
-	result := scannedFiles{messageSources: make(map[string][]string)}
-	maxBytes := opts.MaxFileBytes
+func (r *importRun) scanCandidates(candidates []fileCandidate, snap snapshot) (scannedFiles, error) {
+	result := scannedFiles{
+		messageSources: make(map[string][]messageSource),
+		channelSources: make(map[string][]string),
+	}
+	maxBytes := r.opts.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxFileBytes
 	}
-	fileSnap := snap // share route and channel context, not message ownership
+	fileSnap := snap
 	fileSnap.messages = make(map[string]store.MessageMutation)
+	fileSnap.pendingChannels = make(map[string]store.ChannelRecord)
 	for _, candidate := range candidates {
-		if err := ctx.Err(); err != nil {
+		if err := r.ctx.Err(); err != nil {
 			return result, err
 		}
-		data, err := rootFS.ReadFile(candidate.relPath)
+		data, err := r.rootFS.ReadFile(candidate.relPath)
 		if err != nil {
-			stats.FilesSkipped++
+			r.stats.FilesSkipped++
 			if err := ignoreCacheFileError(err); err != nil {
 				return result, err
 			}
 			continue
 		}
 		clear(fileSnap.messages)
-		if err := scanFileData(ctx, data, candidate.info, maxBytes, fileSnap, channelLookup, stats); err != nil {
+		clear(fileSnap.pendingChannels)
+		prior := r.state.checkpoint(candidate.relKey)
+		fileSnap.startFile(prior, candidate.fingerprint)
+		if err := scanFileData(r.ctx, data, candidate.info, maxBytes, fileSnap, r.channelLookup, r.stats, &candidate.fingerprint); err != nil {
 			return result, err
 		}
-		for id, message := range fileSnap.messages {
-			snap.messages[id] = message
-			result.messageSources[id] = append(result.messageSources[id], candidate.relKey)
+		snap.mergeFileMessages(fileSnap, result.messageSources, candidate.relKey)
+		for id, channel := range fileSnap.pendingChannels {
+			snap.pendingChannels[id] = mergeChannelRecord(snap.pendingChannels[id], channel)
+			result.channelSources[id] = append(result.channelSources[id], candidate.relKey)
 		}
 		result.files = append(result.files, candidate)
 	}
 	return result, nil
 }
 
-func scanFileData(ctx context.Context, data []byte, info fs.FileInfo, maxBytes int64, snap snapshot, channelLookup map[string]store.ChannelRecord, stats *Stats) error {
+func scanFileData(ctx context.Context, data []byte, info fs.FileInfo, maxBytes int64, snap snapshot, channelLookup map[string]store.ChannelRecord, stats *Stats, fingerprint *fileFingerprint) error {
 	stats.FilesScanned++
 	stats.BytesScanned += int64(len(data))
-	collectChannelRoutes(snap, bytes.ToValidUTF8(data, nil))
-	objects := extractJSONValues(bytes.ToValidUTF8(data, nil))
-	for _, payload := range extractGzipPayloads(data, maxBytes) {
+	snap.fileRoutes = make(map[string]channelRoute)
+	route, body, simple := cacheEntryParts(data)
+	collectChannelRoutes(snap, bytes.ToValidUTF8(route, nil))
+	objects := extractJSONValues(bytes.ToValidUTF8(body, nil))
+	// Only the Chromium entry key can scope a search response. A URL in
+	// message text must never reclassify other cached messages.
+	var searchGuild string
+	if simple {
+		if match := guildSearchKeyRE.FindSubmatch(route); match != nil {
+			searchGuild = string(match[1])
+		}
+	}
+	for _, payload := range extractGzipPayloads(body, maxBytes) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		collectChannelRoutes(snap, bytes.ToValidUTF8(payload, nil))
-		objects = append(objects, extractJSONValues(bytes.ToValidUTF8(payload, nil))...)
+		text := bytes.ToValidUTF8(payload, nil)
+		objects = append(objects, extractJSONValues(text)...)
 	}
 	stats.JSONObjects += len(objects)
 	for _, raw := range objects {
@@ -352,7 +397,23 @@ func scanFileData(ctx context.Context, data []byte, info fs.FileInfo, maxBytes i
 		if err := json.Unmarshal(raw, &value); err != nil {
 			continue
 		}
+		if searchGuild != "" {
+			response, _ := value.(map[string]any)
+			groups, _ := response["messages"].([]any)
+			for _, group := range groups {
+				hits, _ := group.([]any)
+				for _, hit := range hits {
+					message, _ := hit.(map[string]any)
+					if id := stringField(message, "channel_id"); looksSnowflake(id) {
+						snap.recordRoute(id, channelRoute{Scope: searchGuild, VerifiedGuild: true})
+					}
+				}
+			}
+		}
 		collectValue(snap, channelLookup, value, info.ModTime().UTC())
+	}
+	if len(snap.fileRoutes) > 0 {
+		fingerprint.Routes = marshalJSONString(snap.fileRoutes, "")
 	}
 	return nil
 }
@@ -398,15 +459,35 @@ func cacheFileHasRouteHint(rootFS *os.Root, relPath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return channelRouteRE.Match(data) || apiMessagesRouteRE.Match(data) || channelIconRouteRE.Match(data), nil
+	return channelRouteRE.Match(data) ||
+		apiChannelRouteRE.Match(data) ||
+		apiGuildRouteRE.Match(data) ||
+		channelIconRouteRE.Match(data), nil
 }
 
-func cacheFileHasChannelIconHint(rootFS *os.Root, relPath string) (bool, error) {
-	data, err := readFilePrefix(rootFS, relPath)
-	if err != nil {
-		return false, err
+// Chromium's SimpleFileHeader precedes the key with a binary hash. Its
+// bytes can look like JSON or gzip, so use the length at offset 12.
+func cacheEntryParts(data []byte) (route, body []byte, simple bool) {
+	const headerSize = 24
+	if len(data) < 8 || binary.LittleEndian.Uint64(data) != 0xfcfb6d1ba7725c30 {
+		return data, data, false
 	}
-	return channelIconRouteRE.Match(data), nil
+	if len(data) < headerSize {
+		return nil, nil, true
+	}
+	size := binary.LittleEndian.Uint32(data[12:])
+	if uint64(size) > uint64(len(data)-headerSize) {
+		return nil, nil, true
+	}
+	end := headerSize + int(size)
+	key := data[headerSize:end]
+	// Partitioned keys put site information before the resource URL.
+	if bytes.HasPrefix(key, []byte("1/0/_dk_")) {
+		key = key[bytes.LastIndexByte(key, ' ')+1:]
+	} else {
+		key = bytes.TrimPrefix(key, []byte("1/0/"))
+	}
+	return key, data[end:], true
 }
 
 func readFilePrefix(rootFS *os.Root, relPath string) ([]byte, error) {
@@ -419,7 +500,8 @@ func readFilePrefix(rootFS *os.Root, relPath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return data, nil
+	route, _, _ := cacheEntryParts(data)
+	return route, nil
 }
 
 func ignoreCacheFileError(error) error {

@@ -323,6 +323,10 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.applyEntityStateMigration(ctx); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, `create index if not exists idx_embedding_history_channel on message_embedding_history(channel_id);
+		create index if not exists idx_attachment_text_history_channel on attachment_text_history(channel_id);`); err != nil {
+		return fmt.Errorf("index retained channel history: %w", err)
+	}
 	// Last, so triggers are generated from the final table definitions and a
 	// migration that changed a tracked table starts a new feed generation.
 	return s.ensureChangeFeed(ctx)
@@ -757,6 +761,7 @@ func (s *Store) applyQueryIndexMigration(ctx context.Context) error {
 		`create index if not exists idx_messages_channel_updated_id on messages(channel_id, updated_at, id);`,
 		`create index if not exists idx_messages_author_created_id on messages(author_id, created_at, id);`,
 		`create index if not exists idx_messages_created_id on messages(created_at, id);`,
+		`create index if not exists idx_events_channel_guild on message_events(channel_id, guild_id);`,
 		`create index if not exists idx_mentions_guild_event on mention_events(guild_id, event_at, event_id);`,
 		`create index if not exists idx_mentions_channel_event on mention_events(channel_id, event_at, event_id);`,
 		`create index if not exists idx_embedding_jobs_state_updated on embedding_jobs(state, updated_at);`,

@@ -42,14 +42,11 @@ func newImportRun(ctx context.Context, st *store.Store, opts Options, state scan
 	}
 }
 
-func (r *importRun) scanContext(candidates []fileCandidate) error {
-	return r.scanBatch(candidates, r.base, false)
-}
-
 func (r *importRun) scanCacheBatches(candidates []fileCandidate) error {
 	for start := 0; start < len(candidates); start += checkpointEveryFiles {
 		end := min(start+checkpointEveryFiles, len(candidates))
 		batch := newSnapshotWithContext(r.base)
+		batch.moreBatches = end < len(candidates)
 		if err := r.scanBatch(candidates[start:end], batch, false); err != nil {
 			return err
 		}
@@ -59,21 +56,31 @@ func (r *importRun) scanCacheBatches(candidates []fileCandidate) error {
 }
 
 func (r *importRun) scanBatch(candidates []fileCandidate, snap snapshot, retry bool) error {
-	files, err := scanCandidates(r.ctx, r.rootFS, r.opts, candidates, snap, r.channelLookup, r.stats)
+	files, err := r.scanCandidates(candidates, snap)
 	if err != nil {
+		return err
+	}
+	if err := resolveStoredScope(r.ctx, r.st, snap, r.channelLookup); err != nil {
 		return err
 	}
 	unresolved := finalizeSnapshot(snap, r.channelLookup, r.totals, r.stats, retry)
 	pendingKeys := make(map[string][]string)
+	pendingMessages := make(map[string]bool)
 	for id := range unresolved {
-		for _, key := range files.messageSources[id] {
-			pendingKeys[key] = append(pendingKeys[key], id)
+		for _, source := range files.messageSources[id] {
+			pendingKeys[source.key] = append(pendingKeys[source.key], id)
+			pendingMessages[source.key] = true
+		}
+	}
+	for id := range snap.pendingChannels {
+		for _, key := range files.channelSources[id] {
+			pendingKeys[key] = append(pendingKeys[key], pendingChannelPrefix+id)
 		}
 	}
 	if !retry && len(pendingKeys) > 0 {
 		if r.pendingLookupSize < 0 {
 			r.pendingLookupSize = len(r.channelLookup)
-			r.pendingRouteSize = len(r.base.routes)
+			r.pendingRouteSize = len(snap.routes)
 		}
 		for _, file := range files.files {
 			if len(pendingKeys[file.relKey]) != 0 {
@@ -84,61 +91,27 @@ func (r *importRun) scanBatch(candidates []fileCandidate, snap snapshot, retry b
 	}
 	// An unchanged partial file with the same pending IDs has no new
 	// messages to write. Keep parsing it for context and late resolution.
-	progress := make(map[string]bool, len(files.files))
-	previousPending := make(map[string]map[string]bool)
+	progress := r.opts.DryRun
 	for _, file := range files.files {
 		ids := pendingKeys[file.relKey]
 		sort.Strings(ids)
-		prior, ok := r.state.current[file.relKey]
-		if !ok {
-			prior = r.state.previous[file.relKey]
-		}
-		sameRevision := sameFileFingerprint(prior, file.fingerprint)
-		progress[file.relKey] = prior.PendingIDs == "" || !sameRevision || prior.PendingIDs != strings.Join(ids, ",")
-		if sameRevision && prior.PendingIDs != "" && len(ids) != 0 {
-			previousPending[file.relKey] = make(map[string]bool)
-			for id := range strings.SplitSeq(prior.PendingIDs, ",") {
-				previousPending[file.relKey][id] = true
-			}
+		prior := r.state.checkpoint(file.relKey)
+		if prior.Status == fileStatusRecheck || prior.PendingIDs == "" || !sameFileFingerprint(prior, file.fingerprint) || prior.PendingIDs != strings.Join(ids, ",") {
+			progress = true
 		}
 	}
-	if !r.opts.DryRun {
-		anyProgress := false
-		for _, advances := range progress {
-			anyProgress = anyProgress || advances
-		}
-		if !anyProgress {
-			return nil
-		}
+	if !progress {
+		snap = snap.retrySnapshot(r.state.channels)
 	}
-	// Fully resolved files can publish their events now. Messages sourced
-	// only by pending files still defer events until their file is complete.
-	for id, message := range snap.messages {
-		sources := files.messageSources[id]
-		complete, apply := false, false
-		for _, key := range sources {
-			if progress[key] && (previousPending[key] == nil || previousPending[key][id]) {
-				apply = true
-				complete = complete || len(pendingKeys[key]) == 0
-			}
-		}
-		if !apply && !r.opts.DryRun {
-			delete(snap.messages, id)
-			continue
-		}
-		if !complete {
-			message.Options.AppendEvent = false
-			snap.messages[id] = message
-		}
-	}
+	snap.selectEvents(files.messageSources, pendingMessages)
 	return commitSnapshot(r.ctx, r.st, r.opts, r.state, files.files, snap, pendingKeys, r.pendingUnresolved, r.totals, r.stats)
 }
 
-func (r *importRun) retryPending() error {
+func (r *importRun) retryPending(scopeChanged bool) error {
 	if len(r.pending) == 0 {
 		return nil
 	}
-	if !r.pendingCanResolve() {
+	if !scopeChanged && !r.pendingCanResolve() {
 		recordUnresolved(r.pendingUnresolved, r.totals, r.stats)
 		return nil
 	}
@@ -147,5 +120,15 @@ func (r *importRun) retryPending() error {
 }
 
 func (r *importRun) pendingCanResolve() bool {
+	for _, ch := range r.base.pendingChannels {
+		if r.base.routes[ch.ParentID].Scope != "" {
+			return true
+		}
+	}
+	for _, channelID := range r.pendingUnresolved {
+		if r.base.routes[channelID].Scope == DirectMessageGuildID {
+			return true
+		}
+	}
 	return len(r.channelLookup) > r.pendingLookupSize || len(r.base.routes) > r.pendingRouteSize
 }

@@ -1478,7 +1478,14 @@ func (q *Queries) MemberMessageStats(ctx context.Context, arg MemberMessageStats
 }
 
 const messageEventExists = `-- name: MessageEventExists :one
-select exists(select 1 from message_events where message_id = ? and event_type = ? and payload_json = ?)
+select exists(
+    select 1 from message_events
+    where message_id = ?1 and event_type = ?2
+      and (payload_json = ?3 or
+           case when event_type = 'wiretap' and guild_id = '@me' and json_valid(payload_json)
+                then json_set(payload_json, '$.guild_id', '@me') = ?3
+                else 0 end)
+)
 `
 
 type MessageEventExistsParams struct {
