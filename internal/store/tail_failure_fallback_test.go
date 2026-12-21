@@ -228,7 +228,7 @@ func TestTailMessageFailureFallbackPathAndNameValidation(t *testing.T) {
 	require.False(t, validLowerHex(strings.ToUpper(digest), sha256.Size))
 	require.False(t, validLowerHex("aa", sha256.Size))
 
-	_, err = normalizeTailMessageFailureFallback(TailMessageFailureFallback{
+	_, err = marshalTailMessageFailureFallback(TailMessageFailureFallback{
 		EventKind:   "create",
 		FailureKind: "timeout",
 		GuildID:     strings.Repeat("g", tailMessageFailureFallbackMaxSize),
@@ -316,6 +316,14 @@ func TestImportTailMessageFailureFallbacksRejectUnsafeCommittedFiles(t *testing.
 	validBody := []byte(
 		`{"version":1,"event_kind":"create","failure_kind":"timeout","guild_id":"g1","channel_id":"c1","message_id":"m1"}`,
 	)
+	changedBody := func(from, to string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			t.Helper()
+			body := []byte(strings.Replace(string(validBody), from, to, 1))
+			require.NotEqual(t, validBody, body)
+			writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
+		}
+	}
 	tests := []struct {
 		name      string
 		create    func(*testing.T, string)
@@ -379,74 +387,13 @@ func TestImportTailMessageFailureFallbacksRejectUnsafeCommittedFiles(t *testing.
 			},
 			errorText: "digest does not match",
 		},
-		{
-			name: "noncanonical json",
-			create: func(t *testing.T, dir string) {
-				body := []byte(
-					`{ "version":1,"event_kind":"create","failure_kind":"timeout","guild_id":"g1","channel_id":"c1","message_id":"m1"}`,
-				)
-				writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
-			},
-			errorText: "JSON is not canonical",
-		},
-		{
-			name: "unsupported version",
-			create: func(t *testing.T, dir string) {
-				body := []byte(
-					`{"version":2,"event_kind":"create","failure_kind":"timeout","guild_id":"g1","channel_id":"c1","message_id":"m1"}`,
-				)
-				writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
-			},
-			errorText: "version is unsupported",
-		},
-		{
-			name: "noncanonical event kind",
-			create: func(t *testing.T, dir string) {
-				body := []byte(
-					`{"version":1,"event_kind":"CREATE","failure_kind":"timeout","guild_id":"g1","channel_id":"c1","message_id":"m1"}`,
-				)
-				writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
-			},
-			errorText: "event kind is invalid",
-		},
-		{
-			name: "noncanonical failure kind",
-			create: func(t *testing.T, dir string) {
-				body := []byte(
-					`{"version":1,"event_kind":"create","failure_kind":"PANIC","guild_id":"g1","channel_id":"c1","message_id":"m1"}`,
-				)
-				writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
-			},
-			errorText: "failure kind is invalid",
-		},
-		{
-			name: "noncanonical identity",
-			create: func(t *testing.T, dir string) {
-				body := []byte(
-					`{"version":1,"event_kind":"create","failure_kind":"timeout","guild_id":" g1","channel_id":"c1","message_id":"m1"}`,
-				)
-				writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
-			},
-			errorText: "identity is invalid",
-		},
-		{
-			name: "unknown field",
-			create: func(t *testing.T, dir string) {
-				body := []byte(
-					`{"version":1,"event_kind":"create","failure_kind":"timeout","guild_id":"g1","channel_id":"c1","message_id":"m1","content":"private"}`,
-				)
-				writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
-			},
-			errorText: "JSON is invalid",
-		},
-		{
-			name: "trailing data",
-			create: func(t *testing.T, dir string) {
-				body := append(append([]byte(nil), validBody...), []byte(`{}`)...)
-				writeTailFailureTestFile(t, dir, committedTailFailureName(body), body, 0o600)
-			},
-			errorText: "trailing data",
-		},
+		{name: "noncanonical json", create: changedBody("{", "{ "), errorText: "JSON is not canonical"},
+		{name: "unsupported version", create: changedBody(`"version":1`, `"version":2`), errorText: "version is unsupported"},
+		{name: "noncanonical event kind", create: changedBody("create", "CREATE"), errorText: "event kind is invalid"},
+		{name: "noncanonical failure kind", create: changedBody("timeout", "PANIC"), errorText: "failure kind is invalid"},
+		{name: "noncanonical identity", create: changedBody("g1", " g1"), errorText: "identity is invalid"},
+		{name: "unknown field", create: changedBody("}", `,"content":"private"}`), errorText: "JSON is invalid"},
+		{name: "trailing data", create: changedBody("}", "}{}"), errorText: "trailing data"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

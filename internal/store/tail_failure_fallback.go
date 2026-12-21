@@ -93,16 +93,9 @@ func (s *Store) persistTailMessageFailureFallback(
 	fallback TailMessageFailureFallback,
 	hooks tailMessageFailureFallbackHooks,
 ) error {
-	record, err := normalizeTailMessageFailureFallback(fallback)
+	body, err := marshalTailMessageFailureFallback(fallback)
 	if err != nil {
 		return err
-	}
-	body, err := json.Marshal(record)
-	if err != nil {
-		return errors.New("marshal tail message failure fallback")
-	}
-	if len(body) > tailMessageFailureFallbackMaxSize {
-		return errors.New("tail message failure fallback exceeds size limit")
 	}
 
 	dirPath, err := s.tailMessageFailureFallbackDir()
@@ -262,10 +255,7 @@ func (s *Store) importTailMessageFailureFallbacks(
 			removeErr = fmt.Errorf("sync imported tail message failure fallback removals: %w", err)
 		}
 	}
-	if removeErr != nil {
-		return imported, removeErr
-	}
-	return imported, nil
+	return imported, removeErr
 }
 
 func (s *Store) importTailMessageFailureFallbackRecords(
@@ -327,8 +317,8 @@ func importTailMessageFailureFallbackRecord(
 	record tailMessageFailureFallbackRecord,
 	now time.Time,
 ) error {
-	errorClass, errorMessage, ok := tailMessageFailureSentinel(record.FailureKind)
-	if !ok {
+	errorClass, errorMessage, ok := TailMessageFailureDetails(record.FailureKind)
+	if !ok || errorClass != record.FailureKind {
 		return errors.New("invalid tail message failure kind")
 	}
 	storedAt := now.UTC().Format(timeLayout)
@@ -352,16 +342,14 @@ func importTailMessageFailureFallbackRecord(
 	return nil
 }
 
-func normalizeTailMessageFailureFallback(
-	fallback TailMessageFailureFallback,
-) (tailMessageFailureFallbackRecord, error) {
-	eventKind, ok := normalizeTailMessageEventKind(fallback.EventKind)
+func marshalTailMessageFailureFallback(fallback TailMessageFailureFallback) ([]byte, error) {
+	eventKind, ok := NormalizeTailMessageEventKind(fallback.EventKind)
 	if !ok {
-		return tailMessageFailureFallbackRecord{}, errors.New("tail message event kind must be create, update, or delete")
+		return nil, errors.New("tail message event kind must be create, update, or delete")
 	}
-	failureKind, ok := normalizeTailMessageFailureKind(fallback.FailureKind)
+	failureKind, _, ok := TailMessageFailureDetails(fallback.FailureKind)
 	if !ok {
-		return tailMessageFailureFallbackRecord{}, errors.New("tail message failure kind must be returned_error, panic, or timeout")
+		return nil, errors.New("tail message failure kind must be returned_error, panic, or timeout")
 	}
 	record := tailMessageFailureFallbackRecord{
 		Version:     tailMessageFailureFallbackVersion,
@@ -372,16 +360,16 @@ func normalizeTailMessageFailureFallback(
 		MessageID:   strings.TrimSpace(fallback.MessageID),
 	}
 	if record.GuildID == "" || record.ChannelID == "" || record.MessageID == "" {
-		return tailMessageFailureFallbackRecord{}, errors.New("tail message failure fallback requires guild, channel, and message ids")
+		return nil, errors.New("tail message failure fallback requires guild, channel, and message ids")
 	}
 	body, err := json.Marshal(record)
 	if err != nil || len(body) > tailMessageFailureFallbackMaxSize {
-		return tailMessageFailureFallbackRecord{}, errors.New("tail message failure fallback exceeds size limit")
+		return nil, errors.New("tail message failure fallback exceeds size limit")
 	}
-	return record, nil
+	return body, nil
 }
 
-func normalizeTailMessageEventKind(value string) (string, bool) {
+func NormalizeTailMessageEventKind(value string) (string, bool) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	value = strings.TrimPrefix(value, "message_")
 	switch value {
@@ -392,18 +380,9 @@ func normalizeTailMessageEventKind(value string) (string, bool) {
 	}
 }
 
-func normalizeTailMessageFailureKind(value string) (string, bool) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	value = strings.ReplaceAll(value, "-", "_")
-	switch value {
-	case "returned_error", "panic", "timeout":
-		return value, true
-	default:
-		return "", false
-	}
-}
-
-func tailMessageFailureSentinel(kind string) (errorClass, errorMessage string, ok bool) {
+// Live failures and fallback imports must use the same content-free descriptions.
+func TailMessageFailureDetails(kind string) (errorClass, errorMessage string, ok bool) {
+	kind = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(kind)), "-", "_")
 	switch kind {
 	case "returned_error":
 		return "returned_error", "tail message handler returned an error", true
@@ -607,11 +586,11 @@ func validateCommittedTailMessageFailure(record tailMessageFailureFallbackRecord
 	if record.Version != tailMessageFailureFallbackVersion {
 		return errors.New("committed tail message failure fallback version is unsupported")
 	}
-	eventKind, ok := normalizeTailMessageEventKind(record.EventKind)
+	eventKind, ok := NormalizeTailMessageEventKind(record.EventKind)
 	if !ok || eventKind != record.EventKind {
 		return errors.New("committed tail message failure fallback event kind is invalid")
 	}
-	failureKind, ok := normalizeTailMessageFailureKind(record.FailureKind)
+	failureKind, _, ok := TailMessageFailureDetails(record.FailureKind)
 	if !ok || failureKind != record.FailureKind {
 		return errors.New("committed tail message failure fallback failure kind is invalid")
 	}

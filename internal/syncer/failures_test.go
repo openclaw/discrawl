@@ -13,6 +13,12 @@ import (
 	"github.com/openclaw/discrawl/internal/store"
 )
 
+var (
+	errTailMessageHandlerReturned = errors.New("tail message handler returned an error")
+	errTailMessageHandlerPanic    = errors.New("tail message handler panicked")
+	errTailMessageHandlerTimeout  = errors.New("tail message handler timed out")
+)
+
 func TestTailFailureLedgerHelpers(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

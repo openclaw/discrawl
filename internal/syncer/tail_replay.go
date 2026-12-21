@@ -266,7 +266,7 @@ func tailMessageReplayEventKind(failure store.Failure) (string, bool) {
 	if failure.RelatedKind != tailMessageFailureRelatedKind {
 		return "", false
 	}
-	return normalizeTailMessageEventKind(failure.RelatedID)
+	return store.NormalizeTailMessageEventKind(failure.RelatedID)
 }
 
 func (s *Syncer) resolveReplayExclusion(ctx context.Context, failure store.Failure, stats *tailMessageReplayStats) error {
