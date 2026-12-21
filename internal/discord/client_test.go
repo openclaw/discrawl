@@ -3456,8 +3456,7 @@ func newTailTestGatewayWithRoutes(
 	}
 	upgrader := websocket.Upgrader{}
 	mux.HandleFunc("/api/v10/gateway", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"url": "ws://" + r.Host + "/gateway"})
+		writeJSON(map[string]any{"url": "ws://" + r.Host + "/gateway"})(w, r)
 	})
 	gatewayHandler := func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -3556,7 +3555,9 @@ func messageDeleteEvent(sequence int, messageID string) map[string]any {
 func writeJSON(v any) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(v)
+		if err := json.NewEncoder(w).Encode(v); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	}
 }
 

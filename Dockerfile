@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
 
-ARG GO_VERSION=1.27.3
-ARG GO_IMAGE_DIGEST=sha256:f2c872bcee949b7be9c490efd02b48a8a2fbf947cdf533f1c58525ec9d8170fd
-ARG ALPINE_VERSION=3.24
+ARG GO_VERSION=1.27.5
+ARG GO_IMAGE_DIGEST=sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+ARG ALPINE_VERSION=3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
-FROM golang:${GO_VERSION}-alpine@${GO_IMAGE_DIGEST} AS build
+FROM golang:${GO_VERSION}-alpine3.24@${GO_IMAGE_DIGEST} AS build
 RUN apk add --no-cache --upgrade ca-certificates=20261020-r0 ca-certificates-bundle=20261020-r0
 RUN apk add --no-cache ca-certificates git
 WORKDIR /src

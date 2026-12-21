@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The headers and libraries are copied by root, then used by an unprivileged build.
+umask 022
 
-version=v0.24.0
+version=v0.26.0
 case "$(uname -s)" in
   Darwin) platform=mac ;;
   Linux) platform=lnx ;;
@@ -26,10 +28,10 @@ trap 'rm -rf "$work"' EXIT
 
 curl --fail --location "$url" --output "$work/kiwi.tgz"
 case "$archive" in
-  kiwi_lnx_aarch64_v0.24.0.tgz) expected_sha256=431fafce1bafc7bf5a4abcf7d306321df47cb4daabb9e8e16d40bb528a432fac ;;
-  kiwi_lnx_x86_64_v0.24.0.tgz) expected_sha256=577768800258154da5fe6665081c73dafd6a0c39c8e091325d2b2bef8b5fb5d8 ;;
-  kiwi_mac_arm64_v0.24.0.tgz) expected_sha256=87eda17f319c371824d5a2cc2e497eda6327ba3ddbf08a018db967f61ddbe48d ;;
-  kiwi_mac_x86_64_v0.24.0.tgz) expected_sha256=98d64a1fd7acd409bb4b26889fa67355ed569e8be3568f731c3f3e27eb45a5f6 ;;
+  kiwi_lnx_aarch64_v0.26.0.tgz) expected_sha256=ecf2d6eb5b69a4481f4a6f50eaf105c8f3b2b6acfa4e099fcb0881875582a3fa ;;
+  kiwi_lnx_x86_64_v0.26.0.tgz) expected_sha256=d574c5ec556e9a3d9cb7bd2986ddcbc5583298a9fbc64e49341d8f288a132e57 ;;
+  kiwi_mac_arm64_v0.26.0.tgz) expected_sha256=d03574b4cbadb65e60fa9937df2b276d5af71645e55c985d336ca40c5efb9d96 ;;
+  kiwi_mac_x86_64_v0.26.0.tgz) expected_sha256=d75a099a228884ac691152d6e0f5e676d444794ba64629427df1afb43311de85 ;;
   *) echo "missing pinned Kiwi checksum for $archive" >&2; exit 1 ;;
 esac
 actual_sha256="$(shasum -a 256 "$work/kiwi.tgz" | awk '{print $1}')"

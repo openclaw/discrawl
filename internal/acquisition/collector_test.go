@@ -71,7 +71,7 @@ func TestCollectBoundedRestartPreservesRetainedRowsAndLostFinalACK(t *testing.T)
 			if r.URL.Query().Get("channel") != "200" {
 				t.Error("state channel lost")
 			}
-			_ = json.NewEncoder(w).Encode(state)
+			writeResponse(t, w, state)
 		case "/v1/apps/discrawl/archives/fixture/acquisition/runs":
 			var run acquisition.Run
 			if err := json.NewDecoder(r.Body).Decode(&run); err != nil {
@@ -83,7 +83,7 @@ func TestCollectBoundedRestartPreservesRetainedRowsAndLostFinalACK(t *testing.T)
 			}
 			begins++
 			state.ActiveRun = &run
-			_ = json.NewEncoder(w).Encode(map[string]string{"runId": run.ID, "status": "accepted"})
+			writeResponse(t, w, map[string]string{"runId": run.ID, "status": "accepted"})
 		case "/v1/apps/discrawl/archives/fixture/acquisition/messages":
 			var req struct {
 				RunID            string   `json:"runId"`
@@ -97,7 +97,7 @@ func TestCollectBoundedRestartPreservesRetainedRowsAndLostFinalACK(t *testing.T)
 			if req.RunID != state.ActiveRun.ID || req.ExpectedRevision != state.Revision || !reflect.DeepEqual(req.IDs, []string{newest, old}) {
 				t.Error("retained lookup not scoped to exact active page")
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"revision": state.Revision, "sequence": state.Sequence, "messages": []remote.Change{retained}})
+			writeResponse(t, w, map[string]any{"revision": state.Revision, "sequence": state.Sequence, "messages": []remote.Change{retained}})
 		case "/v1/apps/discrawl/archives/fixture/acquisition/pages":
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -124,7 +124,7 @@ func TestCollectBoundedRestartPreservesRetainedRowsAndLostFinalACK(t *testing.T)
 				return
 			}
 			sum := sha256.Sum256(body)
-			_ = json.NewEncoder(w).Encode(acquisition.Receipt{RunID: page.RunID, PageID: page.ID, SHA256: hex.EncodeToString(sum[:]), Revision: state.Revision, Sequence: state.Sequence})
+			writeResponse(t, w, acquisition.Receipt{RunID: page.RunID, PageID: page.ID, SHA256: hex.EncodeToString(sum[:]), Revision: state.Revision, Sequence: state.Sequence})
 		default:
 			t.Error("unexpected API route", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -199,7 +199,7 @@ func TestCollectRefusesInvalidProviderPagesBeforeWrite(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				_ = json.NewEncoder(w).Encode(acquisition.State{Profile: "discord-acquisition/v1", Sequence: 10, CompletedSequence: 10, ActiveRun: &run, Before: snowflakeAt(horizon)})
+				writeResponse(t, w, acquisition.State{Profile: "discord-acquisition/v1", Sequence: 10, CompletedSequence: 10, ActiveRun: &run, Before: snowflakeAt(horizon)})
 			}))
 			defer server.Close()
 			api, err := acquisition.NewClient(server.URL, "fixture", "publisher")

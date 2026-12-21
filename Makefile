@@ -54,7 +54,7 @@ fmt:
 	if [ -n "$$changed" ]; then printf 'gofumpt wants changes in:\n%s\n' "$$changed"; exit 1; fi
 
 lint:
-	GOWORK=off go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run
+	GOWORK=off go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run
 	GOWORK=off go vet ./...
 	GOWORK=off go tool staticcheck ./...
 	@packages="$$(GOWORK=off go list -f '{{.Dir}}' ./...)" && \
