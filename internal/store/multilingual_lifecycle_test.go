@@ -323,26 +323,26 @@ func TestLexicalAnalyzerChangeRebuildsOnlyAffectedIndex(t *testing.T) {
 func TestLexicalIdentityTracksEffectiveConfiguration(t *testing.T) {
 	opts := OpenOptions{LexicalKiwiCommand: "/opt/helper-one", LexicalKiwiModel: "/opt/model-one", LexicalJaCommand: "/opt/ja-one", LexicalZhCommand: "/opt/zh-one"}
 	for _, language := range []string{"ko", "ja", "zh", "ar"} {
-		original, err := lexicalAnalyzerIdentity(opts, language)
+		original, err := newLexicalTokenizer(opts, language)
 		require.NoError(t, err)
 		changed := opts
 		changed.LexicalKiwiCommand = "/opt/helper-two"
 		changed.LexicalJaCommand = "/opt/ja-two"
 		changed.LexicalZhCommand = "/opt/zh-two"
-		identity, err := lexicalAnalyzerIdentity(changed, language)
+		identity, err := newLexicalTokenizer(changed, language)
 		require.NoError(t, err)
 		if language == "ar" {
-			require.Equal(t, original, identity)
+			require.Equal(t, original.Identity(), identity.Identity())
 		} else {
-			require.NotEqual(t, original, identity)
+			require.NotEqual(t, original.Identity(), identity.Identity())
 		}
 	}
-	original, err := lexicalAnalyzerIdentity(opts, "ko")
+	original, err := newLexicalTokenizer(opts, "ko")
 	require.NoError(t, err)
 	opts.LexicalKiwiModel = "/opt/model-two"
-	changed, err := lexicalAnalyzerIdentity(opts, "ko")
+	changed, err := newLexicalTokenizer(opts, "ko")
 	require.NoError(t, err)
-	require.NotEqual(t, original, changed)
+	require.NotEqual(t, original.Identity(), changed.Identity())
 }
 
 func TestForcedLexicalOpenRebuildsEachMessageOnce(t *testing.T) {

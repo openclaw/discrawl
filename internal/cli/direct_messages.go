@@ -33,20 +33,8 @@ func (r *runtime) runDirectMessages(args []string) error {
 	if fs.NArg() != 0 {
 		return usageErr(errors.New("dms takes flags only"))
 	}
-	if *hours < 0 {
-		return usageErr(errors.New("--hours must be >= 0"))
-	}
-	if *days < 0 {
-		return usageErr(errors.New("--days must be >= 0"))
-	}
-	if countNonZero(*hours > 0, *days > 0, strings.TrimSpace(*since) != "") > 1 {
-		return usageErr(errors.New("use only one of --hours, --days, or --since"))
-	}
-	if *limit < 0 {
-		return usageErr(errors.New("--limit must be >= 0"))
-	}
-	if *last < 0 {
-		return usageErr(errors.New("--last must be >= 0"))
+	if err := validateMessageBounds(*hours, *days, *since, *limit, *last); err != nil {
+		return err
 	}
 	if *all && *last > 0 && flagPassed(fs, "last") {
 		return usageErr(errors.New("use either --all or --last"))
@@ -122,18 +110,10 @@ func (r *runtime) parseMessageWindow(hours, days int, since, before string) (tim
 	var beforeTime time.Time
 	var err error
 	if hours > 0 {
-		now := time.Now().UTC()
-		if r.now != nil {
-			now = r.now().UTC()
-		}
-		sinceTime = now.Add(-time.Duration(hours) * time.Hour)
+		sinceTime = r.nowUTC().Add(-time.Duration(hours) * time.Hour)
 	}
 	if days > 0 {
-		now := time.Now().UTC()
-		if r.now != nil {
-			now = r.now().UTC()
-		}
-		sinceTime = now.Add(-time.Duration(days) * 24 * time.Hour)
+		sinceTime = r.nowUTC().Add(-time.Duration(days) * 24 * time.Hour)
 	}
 	if strings.TrimSpace(since) != "" {
 		sinceTime, err = time.Parse(time.RFC3339, since)

@@ -30,10 +30,6 @@ func (r *runtime) resolveSyncGuildsAll(guild, guilds string, all bool) ([]string
 	return nil, nil
 }
 
-func (r *runtime) resolveSearchGuilds(guild, guilds string) []string {
-	return requestedGuilds(guild, guilds)
-}
-
 func requestedGuilds(guild, guilds string) []string {
 	requested := append(csvList(guilds), strings.TrimSpace(guild))
 	return csvList(strings.Join(requested, ","))

@@ -55,19 +55,8 @@ type DigestTotals struct {
 
 // BuildDigest computes a per-channel activity digest from the local store.
 func BuildDigest(ctx context.Context, s *store.Store, opts DigestOptions) (Digest, error) {
-	now := opts.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	now = now.UTC()
-
-	sinceDuration := opts.Since
-	if sinceDuration < 0 {
-		sinceDuration = -sinceDuration
-	}
-	if sinceDuration == 0 {
-		sinceDuration = 7 * 24 * time.Hour
-	}
+	now := reportTime(opts.Now)
+	sinceDuration := lookback(opts.Since, 7*24*time.Hour)
 
 	topN := opts.TopN
 	if topN <= 0 {
@@ -78,7 +67,7 @@ func BuildDigest(ctx context.Context, s *store.Store, opts DigestOptions) (Diges
 		GeneratedAt: now,
 		Since:       now.Add(-sinceDuration),
 		Until:       now,
-		WindowLabel: humanDuration(sinceDuration),
+		WindowLabel: FormatWindowDuration(sinceDuration),
 		Guild:       strings.TrimSpace(opts.GuildID),
 		Channel:     strings.TrimSpace(opts.Channel),
 		TopN:        topN,
@@ -233,7 +222,7 @@ where julianday(m.created_at) >= julianday(?)
 	return totals, nil
 }
 
-func humanDuration(d time.Duration) string {
+func FormatWindowDuration(d time.Duration) string {
 	if d <= 0 {
 		return "0"
 	}

@@ -54,12 +54,26 @@ type RankedCount struct {
 	Count int    `json:"count"`
 }
 
-func Build(ctx context.Context, s *store.Store, opts Options) (ActivityReport, error) {
-	now := opts.Now
+func reportTime(now time.Time) time.Time {
 	if now.IsZero() {
-		now = time.Now().UTC()
+		now = time.Now()
 	}
-	report := ActivityReport{GeneratedAt: now.UTC()}
+	return now.UTC()
+}
+
+func lookback(d, fallback time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	if d == 0 {
+		return fallback
+	}
+	return d
+}
+
+func Build(ctx context.Context, s *store.Store, opts Options) (ActivityReport, error) {
+	now := reportTime(opts.Now)
+	report := ActivityReport{GeneratedAt: now}
 	if err := scanTotals(ctx, s.DB(), &report, opts.Published); err != nil {
 		return ActivityReport{}, err
 	}

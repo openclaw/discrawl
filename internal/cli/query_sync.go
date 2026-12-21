@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/openclaw/discrawl/internal/syncer"
@@ -26,7 +27,7 @@ func (r *runtime) messageSyncOptions(channel, guild, guilds string) (syncer.Sync
 		Concurrency: r.cfg.Sync.Concurrency,
 	}
 
-	channelFilter := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(channel), "#"))
+	channelFilter := normalizeChannelQuery(channel)
 	if channelFilter == "" {
 		if len(opts.GuildIDs) == 0 {
 			return opts, errors.New("messages --sync needs --channel or --guild")
@@ -38,11 +39,7 @@ func (r *runtime) messageSyncOptions(channel, guild, guilds string) (syncer.Sync
 		return opts, nil
 	}
 
-	rows, err := r.store.Channels(r.ctx, "")
-	if err != nil {
-		return opts, err
-	}
-	resolution, err := resolveChannelRows(rows, channelFilter, requestedGuilds)
+	resolution, err := r.resolveLocalChannel(channelFilter, requestedGuilds)
 	if err != nil {
 		if resolution.Status == "not_found" && len(requestedGuilds) > 0 {
 			return opts, nil
@@ -77,23 +74,22 @@ func hasBoolFlag(args []string, name string) bool {
 	return false
 }
 
-func boolFlagEnabled(args []string, name string) bool {
-	enabled := false
-	for _, arg := range args {
-		if arg == name {
-			enabled = true
+func boolFlagEnabled(args []string, names ...string) bool {
+	for i := len(args) - 1; i >= 0; i-- {
+		name, value, explicit := strings.Cut(args[i], "=")
+		if !slices.Contains(names, name) {
 			continue
 		}
-		if raw, ok := strings.CutPrefix(arg, name+"="); ok {
-			switch strings.ToLower(strings.TrimSpace(raw)) {
-			case "1", "t", "true", "y", "yes", "on":
-				enabled = true
-			default:
-				enabled = false
-			}
+		if !explicit {
+			return true
 		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "1", "t", "true", "y", "yes", "on":
+			return true
+		}
+		return false
 	}
-	return enabled
+	return false
 }
 
 func hasHelpArg(args []string) bool {

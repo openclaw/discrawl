@@ -11,11 +11,6 @@ import (
 	"github.com/openclaw/discrawl/internal/store"
 )
 
-const (
-	quietChannelKindPredicate   = "c.kind in ('text', 'announcement')"
-	messageChannelKindPredicate = "c.kind in ('text', 'announcement', 'thread_public', 'thread_private', 'thread_announcement')"
-)
-
 // TrendsOptions controls how a Trends report is built.
 type TrendsOptions struct {
 	Now     time.Time
@@ -52,11 +47,7 @@ type WeeklyCount struct {
 
 // BuildTrends computes Monday-start UTC weekly message counts per channel.
 func BuildTrends(ctx context.Context, s *store.Store, opts TrendsOptions) (Trends, error) {
-	now := opts.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	now = now.UTC()
+	now := reportTime(opts.Now)
 
 	weeks := opts.Weeks
 	if weeks <= 0 {
@@ -125,19 +116,9 @@ func trendsRows(ctx context.Context, db *sql.DB, since, until time.Time, weeks i
 		})
 	}
 
+	// listTrendChannels already orders ties by name, guild and channel ID.
 	sort.SliceStable(out, func(i, j int) bool {
-		it := weeklyTotal(out[i].Weekly)
-		jt := weeklyTotal(out[j].Weekly)
-		if it != jt {
-			return it > jt
-		}
-		if out[i].ChannelName != out[j].ChannelName {
-			return out[i].ChannelName < out[j].ChannelName
-		}
-		if out[i].GuildID != out[j].GuildID {
-			return out[i].GuildID < out[j].GuildID
-		}
-		return out[i].ChannelID < out[j].ChannelID
+		return out[i].Total() > out[j].Total()
 	})
 
 	return out, nil
@@ -152,7 +133,7 @@ select
 	coalesce(nullif(c.name, ''), c.id) as channel_name,
 	coalesce(c.kind, '') as kind
 from channels c
-where ` + messageChannelKindPredicate + `
+where c.kind in ('text', 'announcement', 'thread_public', 'thread_private', 'thread_announcement')
 `)
 	args := make([]any, 0, 3)
 	if guildID != "" {
@@ -240,9 +221,9 @@ func startOfWeekUTC(t time.Time) time.Time {
 	return dayStart.AddDate(0, 0, -offset)
 }
 
-func weeklyTotal(weekly []WeeklyCount) int {
+func (row TrendsRow) Total() int {
 	total := 0
-	for _, w := range weekly {
+	for _, w := range row.Weekly {
 		total += w.Messages
 	}
 	return total

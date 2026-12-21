@@ -34,20 +34,8 @@ func (r *runtime) runMessages(args []string) error {
 	if fs.NArg() != 0 {
 		return usageErr(errors.New("messages takes flags only"))
 	}
-	if *hours < 0 {
-		return usageErr(errors.New("--hours must be >= 0"))
-	}
-	if *days < 0 {
-		return usageErr(errors.New("--days must be >= 0"))
-	}
-	if countNonZero(*hours > 0, *days > 0, strings.TrimSpace(*since) != "") > 1 {
-		return usageErr(errors.New("use only one of --hours, --days, or --since"))
-	}
-	if *limit < 0 {
-		return usageErr(errors.New("--limit must be >= 0"))
-	}
-	if *last < 0 {
-		return usageErr(errors.New("--last must be >= 0"))
+	if err := validateMessageBounds(*hours, *days, *since, *limit, *last); err != nil {
+		return err
 	}
 	limitSet := flagPassed(fs, "limit")
 	if *all && *last > 0 {
@@ -129,6 +117,25 @@ func (r *runtime) runMessages(args []string) error {
 		}
 	}
 	return r.print(rows)
+}
+
+func validateMessageBounds(hours, days int, since string, limit, last int) error {
+	if hours < 0 {
+		return usageErr(errors.New("--hours must be >= 0"))
+	}
+	if days < 0 {
+		return usageErr(errors.New("--days must be >= 0"))
+	}
+	if countNonZero(hours > 0, days > 0, strings.TrimSpace(since) != "") > 1 {
+		return usageErr(errors.New("use only one of --hours, --days, or --since"))
+	}
+	if limit < 0 {
+		return usageErr(errors.New("--limit must be >= 0"))
+	}
+	if last < 0 {
+		return usageErr(errors.New("--last must be >= 0"))
+	}
+	return nil
 }
 
 func countNonZero(values ...bool) int {

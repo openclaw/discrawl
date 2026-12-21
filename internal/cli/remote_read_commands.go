@@ -157,9 +157,6 @@ func singleRemoteGuild(guildIDs []string) (string, error) {
 }
 
 func remoteString(value map[string]any, key string) string {
-	if value == nil {
-		return ""
-	}
 	if raw := value[key]; raw != nil {
 		return fmt.Sprint(raw)
 	}
@@ -167,11 +164,6 @@ func remoteString(value map[string]any, key string) string {
 }
 
 func remoteTime(value map[string]any, key string) time.Time {
-	raw := remoteString(value, key)
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
+	t, _ := time.Parse(time.RFC3339Nano, remoteString(value, key))
+	return t
 }

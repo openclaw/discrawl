@@ -86,12 +86,12 @@ func TestBuildDigest(t *testing.T) {
 	})
 }
 
-func TestHumanDuration(t *testing.T) {
-	require.Equal(t, "0", humanDuration(0))
-	require.Equal(t, "0", humanDuration(-time.Second))
-	require.Equal(t, "2d", humanDuration(48*time.Hour))
-	require.Equal(t, "3h", humanDuration(3*time.Hour))
-	require.Equal(t, "1h30m0s", humanDuration(90*time.Minute))
+func TestFormatWindowDuration(t *testing.T) {
+	require.Equal(t, "0", FormatWindowDuration(0))
+	require.Equal(t, "0", FormatWindowDuration(-time.Second))
+	require.Equal(t, "2d", FormatWindowDuration(48*time.Hour))
+	require.Equal(t, "3h", FormatWindowDuration(3*time.Hour))
+	require.Equal(t, "1h30m0s", FormatWindowDuration(90*time.Minute))
 }
 
 func seedDigestStore(t *testing.T, ctx context.Context) (*store.Store, time.Time) {
