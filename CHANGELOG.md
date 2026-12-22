@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.25.0 - 2026-12-21
 
 **Highlights:** Preview and prune repeated message checks on demand. A CodeQL security update fixes token redaction in CI debug artifacts.
