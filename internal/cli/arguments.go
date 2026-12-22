@@ -5,8 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/alecthomas/kong"
 	"github.com/openclaw/discrawl/internal/headlinemetrics"
@@ -97,7 +99,11 @@ func rootFlags(parser *kong.Kong) *flag.FlagSet {
 
 func commandTopic(args []string) (string, []string) {
 	if len(args) > 1 {
-		topic := args[0] + " " + args[1]
+		sub := args[1]
+		if args[0] == "analytics" {
+			sub = strings.TrimSpace(sub)
+		}
+		topic := args[0] + " " + sub
 		if _, ok := commandUsage[topic]; ok || topic == "attachments fetch" {
 			return topic, args[2:]
 		}
@@ -121,27 +127,41 @@ func parsedPositionals(fs *flag.FlagSet, args []string) []string {
 	return positionalArgs(fs.Args())
 }
 
-func helpTopic(args []string, root *flag.FlagSet) ([]string, bool) {
-	if i := slices.Index(args, "--"); i >= 0 {
-		args = args[:i]
-	}
+func helpTopic(args []string, root *flag.FlagSet, globals []*kong.Flag) ([]string, bool) {
 	if !slices.Contains(args, "-h") && !slices.Contains(args, "--help") {
 		return nil, false
 	}
 	var words []string
-	for i := 0; i < len(args) && len(words) < 2; i++ {
+	fs := root
+	requested := false
+	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if arg == "-h" || arg == "--help" {
+			requested = true
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
-			if f := root.Lookup(strings.TrimPrefix(arg, "--")); len(words) == 0 && f != nil && !isSwitch(f) &&
-				i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				i++
+			if fs != nil && i+1 < len(args) {
+				// A separate "--" consumed by a value flag is not a delimiter.
+				f := fs.Lookup(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"))
+				if f != nil && !isSwitch(f) && !looksLikeFlag(args[i+1], fs, globals) {
+					i++
+				}
 			}
 			continue
 		}
-		if len(words) == 0 && (arg == "help" || strings.TrimSpace(arg) == "") {
+		if len(words) == 2 || len(words) == 0 && (arg == "help" || strings.TrimSpace(arg) == "") {
 			continue
 		}
 		words = append(words, arg)
+		topic, _ := commandTopic(words)
+		fs = commandFlags(topic)
+	}
+	if !requested {
+		return nil, false
 	}
 	if len(words) > 0 {
 		topic, _ := commandTopic(words)
@@ -170,7 +190,41 @@ func privateArguments(topic string) bool {
 	return parent == "acquire" || parent == "delivery"
 }
 
-func validateArgs(fs *flag.FlagSet, args []string) error {
+var longFlag = regexp.MustCompile(`^--[A-Za-z][A-Za-z0-9-]*(=.*)?$`)
+
+func looksLikeFlag(arg string, fs *flag.FlagSet, globals []*kong.Flag) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	key, _, _ := strings.Cut(arg, "=")
+	if arg == "-h" || arg == "--help" || longFlag.MatchString(arg) {
+		return true
+	}
+	if fs.Name() != "discrawl" && fs.Lookup(strings.TrimPrefix(strings.TrimPrefix(key, "-"), "-")) != nil {
+		return true
+	}
+	for _, f := range globals {
+		if key == "--"+f.Name || f.Short != 0 && key == "-"+string(f.Short) {
+			return true
+		}
+		for _, alias := range f.Aliases {
+			prefix := "--"
+			if utf8.RuneCountInString(alias) == 1 {
+				prefix = "-"
+			}
+			if key == prefix+alias {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func positionalOnly(topic string) bool {
+	return topic == "members search" || topic == "channels show"
+}
+
+func validateArgs(fs *flag.FlagSet, args []string, globals []*kong.Flag) error {
 	literal := false
 	positional := false
 	for i := 0; i < len(args); i++ {
@@ -179,7 +233,7 @@ func validateArgs(fs *flag.FlagSet, args []string) error {
 			literal = true
 			continue
 		}
-		if literal || !strings.HasPrefix(arg, "-") || arg == "-" {
+		if literal || positionalOnly(fs.Name()) || !strings.HasPrefix(arg, "-") || arg == "-" {
 			if strings.TrimSpace(arg) == "" {
 				return fmt.Errorf("%s needs a nonblank argument", fs.Name())
 			}
@@ -193,8 +247,10 @@ func validateArgs(fs *flag.FlagSet, args []string) error {
 		name := strings.TrimPrefix(strings.TrimPrefix(key, "-"), "-")
 		f := fs.Lookup(name)
 		if f == nil {
-			if fs.Name() == "discrawl" {
-				continue // Kong handles short flags and unknown globals.
+			if fs.Name() == "discrawl" || positional && (fs.Name() == "sql" || fs.Name() == "members show") {
+				// Kong owns global aliases. Go's flag parser leaves the
+				// rest of a positional query (e.g. SELECT -1) alone.
+				continue
 			}
 			if privateArguments(fs.Name()) {
 				return fmt.Errorf("invalid %s options", fs.Name())
@@ -209,8 +265,8 @@ func validateArgs(fs *flag.FlagSet, args []string) error {
 				continue
 			}
 			i++
-			if i == len(args) || strings.HasPrefix(args[i], "-") {
-				return fmt.Errorf("%s needs a value, use --%s=VALUE for values starting with a dash or -- before positional arguments", key, name)
+			if i == len(args) || looksLikeFlag(args[i], fs, globals) {
+				return fmt.Errorf("%s needs a value. Use --%s=VALUE for a literal flag name", key, name)
 			}
 			value = args[i]
 		}
@@ -227,7 +283,7 @@ func validateArgs(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-func parseCommand(rest []string) (*flag.FlagSet, error) {
+func parseCommand(rest []string, globals ...*kong.Flag) (*flag.FlagSet, error) {
 	if _, ok := commandUsage[canonicalHelpTopic(rest[0])]; !ok {
 		return nil, fmt.Errorf("unknown command %q", rest[0])
 	}
@@ -236,7 +292,7 @@ func parseCommand(rest []string) (*flag.FlagSet, error) {
 	if fs == nil {
 		fs = flag.NewFlagSet(topic, flag.ContinueOnError)
 	}
-	if err := validateArgs(fs, args); err != nil {
+	if err := validateArgs(fs, args, globals); err != nil {
 		return nil, err
 	}
 	return fs, parseCommandFlags(fs, args)
@@ -244,6 +300,9 @@ func parseCommand(rest []string) (*flag.FlagSet, error) {
 
 func parseCommandFlags(fs *flag.FlagSet, args []string) error {
 	topic := fs.Name()
+	if positionalOnly(topic) {
+		return validateTargetCount(fs, len(positionalArgs(args)))
+	}
 	if topic == "search" || topic == "channels resolve" {
 		args = permuteQueryFlags(fs, args)
 	}
@@ -255,16 +314,22 @@ func parseCommandFlags(fs *flag.FlagSet, args []string) error {
 		}
 		return err
 	}
-	// A late delimiter could start a SQL comment. Dropping it could activate
-	// a commented clause, and keeping it could hide a WHERE condition.
-	if topic == "sql" && fs.NArg() > 1 && slices.Contains(fs.Args()[1:], "--") {
-		return errors.New("put -- before the first SQL word or quote the complete statement")
+	// SQL arguments are joined with spaces. A line comment in a write
+	// can swallow later arguments, including the WHERE condition.
+	if topic == "sql" && fs.NArg() > 1 {
+		for i, word := range fs.Args() {
+			lateDash := i > 0 && strings.HasPrefix(strings.TrimSpace(word), "-")
+			writePrefix := i < fs.NArg()-1 && flagEnabled(fs, "unsafe")
+			if (lateDash || writePrefix) && strings.Contains(word, "--") {
+				return errors.New("put -- before the first SQL word or quote the complete statement")
+			}
+		}
 	}
-	return validateTargets(fs)
+	return validateTargetCount(fs, fs.NArg())
 }
 
-func validateTargets(fs *flag.FlagSet) error {
-	topic, count := fs.Name(), fs.NArg()
+func validateTargetCount(fs *flag.FlagSet, count int) error {
+	topic := fs.Name()
 	switch topic {
 	case "sync":
 		if flagEnabled(fs, "no-update") && fs.Lookup("update").Value.String() != string(shareUpdateNever) {
@@ -276,6 +341,12 @@ func validateTargets(fs *flag.FlagSet) error {
 		}
 		return fmt.Errorf("unknown %s subcommand %q", topic, fs.Arg(0))
 	case "sql":
+		if flagEnabled(fs, "unsafe") != flagEnabled(fs, "confirm") {
+			if flagEnabled(fs, "unsafe") {
+				return errors.New("--unsafe requires --confirm")
+			}
+			return errors.New("--confirm requires --unsafe")
+		}
 		if fs.Arg(0) == "-" && count > 1 {
 			return errors.New("sql reads from stdin with - alone, omit trailing arguments")
 		}

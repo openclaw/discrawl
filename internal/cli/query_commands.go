@@ -204,12 +204,9 @@ func hybridSemanticUnavailable(err error) bool {
 func (r *runtime) runSQL(args []string) error {
 	fs := flag.NewFlagSet("sql", flag.ContinueOnError)
 	unsafe := fs.Bool("unsafe", false, "")
-	confirm := fs.Bool("confirm", false, "")
+	fs.Bool("confirm", false, "")
 	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if *confirm && !*unsafe {
-		return usageErr(errors.New("--confirm requires --unsafe"))
 	}
 
 	var query string
@@ -235,10 +232,6 @@ func (r *runtime) runSQL(args []string) error {
 		}
 		return printRows(r.stdout, cols, rows)
 	}
-	if !*confirm {
-		return usageErr(errors.New("--unsafe requires --confirm"))
-	}
-
 	if store.IsReadOnlySQL(query) {
 		cols, rows, err := r.store.Query(r.ctx, query)
 		if err != nil {

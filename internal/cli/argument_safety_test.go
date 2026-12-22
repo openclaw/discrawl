@@ -125,6 +125,8 @@ func TestArgumentOrderCannotStartImport(t *testing.T) {
 		{"sql", "--unsafe", "--confirm", "-", "--unsafe=false"},
 		{"sql", "--unsafe", "--confirm", "SELECT 1", "--confirm=false"},
 		{"sql", "-", "extra"},
+		{"sql", "-unsafe", "SELECT 1"},
+		{"sql", "--confirm", "SELECT 1"},
 	} {
 		err = Run(t.Context(), append([]string{"--config", path}, args...), io.Discard, io.Discard)
 		require.Equal(t, 2, ExitCode(err), "%q: %v", args, err)

@@ -91,7 +91,7 @@ func TestDMOptionsSkipUnavailableShare(t *testing.T) {
 		{"search", "-dm", "work"},
 		{"search", "work", "-dm=true"},
 		{"search", "--dm", "--author=-dm=false", "work"},
-		{"search", "--author=--", "--dm", "work"},
+		{"search", "--author", "--", "--dm", "work"},
 		{"messages", "--dm", "--author=-dm=false"},
 		{"attachments", "--dm", "--filename=-dm=false"},
 		{"messages", "-dm", "--last", "1"},

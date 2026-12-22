@@ -4,8 +4,11 @@ Start with [`wiretap`](wiretap.md) to search the Discord Desktop cache or [`init
 
 Omit optional flags to keep their defaults. A missing, empty or whitespace-only
 value or target exits with status 2 before Discrawl opens the configuration or
-archive. For a value starting with a dash, use `--author=-name`. Put literal
-positional arguments after `--`, as in `discrawl search -- "--help"`.
+archive. A value can start with a dash, as in `--author "- first item"`.
+A registered flag or a token resembling a long option such as `--jsn`
+signals a missing value. Use `--author=--help` to pass a literal
+flag name. Put literal positional arguments after `--`, as in
+`discrawl search -- "--help"`.
 
 Before `--`, `-h` and `--help` show the most specific command's help even after
 a positional argument or a flag waiting for a value. For example,

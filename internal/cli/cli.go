@@ -55,12 +55,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 			runErr = &publicError{err: runErr}
 		}
 	}()
-	parser, err := kong.New(&global, kong.Name("discrawl"), kong.NoDefaultHelp(), kong.Writers(stdout, stderr), kong.Exit(func(int) {}))
+	parser, err := kong.New(&global, kong.Name("discrawl"), kong.NoDefaultHelp(),
+		kong.WithHyphenPrefixedParameters(true), kong.Writers(stdout, stderr), kong.Exit(func(int) {}))
 	if err != nil {
 		return err
 	}
 	root := rootFlags(parser)
-	if topic, ok := helpTopic(args, root); ok {
+	if topic, ok := helpTopic(args, root, parser.Model.Flags); ok {
 		if len(topic) == 0 {
 			return printUsage(stdout)
 		}
@@ -80,7 +81,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 			}
 		}
 	}
-	if err := validateArgs(root, args); err != nil {
+	if err := validateArgs(root, args, parser.Model.Flags); err != nil {
 		return usageErr(err)
 	}
 	if parseErr != nil {
@@ -89,7 +90,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 	rest := global.Args
 	if global.Version {
 		if len(rest) > 0 && rest[0] != "help" {
-			if _, err := parseCommand(rest); err != nil {
+			if _, err := parseCommand(rest, parser.Model.Flags...); err != nil {
 				return usageErr(err)
 			}
 		}
@@ -116,6 +117,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 		level = slog.LevelDebug
 	}
 	runtime := &runtime{
+		globals:    parser.Model.Flags,
 		configPath: global.Config,
 		ctx:        ctx,
 		stdout:     stdout,
@@ -230,6 +232,7 @@ func canonicalHelpTopic(topic string) string {
 }
 
 type runtime struct {
+	globals        []*kong.Flag
 	inspectFlags   func(*flag.FlagSet)
 	ctx            context.Context
 	configPath     string
@@ -314,7 +317,7 @@ type repairOffsetConfigurer interface {
 }
 
 func (r *runtime) dispatch(rest []string) error {
-	fs, err := parseCommand(rest)
+	fs, err := parseCommand(rest, r.globals...)
 	if err != nil {
 		return usageErr(err)
 	}
