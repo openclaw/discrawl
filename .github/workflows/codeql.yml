@@ -29,6 +29,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Prepare Kiwi bindings for Go extraction
+        working-directory: tools/discrawl-kiwi
+        run: |
+          bash install-kiwi.sh
+          # CodeQL can succeed even when missing headers prevent cgo extraction.
+          go list -deps -export . > /dev/null
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
