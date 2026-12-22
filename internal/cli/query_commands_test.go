@@ -1,12 +1,18 @@
 package cli
 
 import (
+	"flag"
 	"reflect"
 	"testing"
 )
 
 func TestPermuteSearchFlags(t *testing.T) {
-	got := permuteSearchFlags([]string{
+	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+	for _, name := range []string{"channel", "mode", "guilds"} {
+		fs.String(name, "", "")
+	}
+	fs.Bool("include-empty", false, "")
+	got := permuteQueryFlags(fs, []string{
 		"worker",
 		"--channel", "c1",
 		"--include-empty",

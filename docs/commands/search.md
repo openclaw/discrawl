@@ -13,6 +13,7 @@ discrawl search --guild 123456789012345678 "payment failed"
 discrawl search --dm "launch checklist"
 discrawl search --channel billing --author steipete --limit 50 "invoice"
 discrawl search --include-empty "GitHub"
+discrawl search -- "--help"
 discrawl --json search "websocket closed"
 ```
 
@@ -28,10 +29,11 @@ Run [`discrawl lexical rebuild`](lexical.html) after enabling languages or repla
 
 - `--mode <fts|semantic|hybrid>` - search mode
 - `--guild <id>` / `--guilds <id,id>` - restrict the guild scope
-- `--dm` - shorthand for `--guild @me`
+- `--dm` - shorthand for `--guild @me`. Both `--dm` and `-dm` skip Git refresh, as do DM listings with `messages` or `attachments`
 - `--channel <id|name|#name>` - resolve and restrict to one channel (exact id, exact name, or unique partial name)
 - `--author <name>` - restrict to one author
-- `--limit <n>` - cap result count
+- `--limit <n>` - cap result count (default 20, negative values are rejected)
+- `--` - treat the following query as text even if it begins with a dash
 - `--include-empty` - include rows with no searchable content (attachment text/filenames, embeds, Components V2 text, and replies still count as content)
 
 ## FTS behavior

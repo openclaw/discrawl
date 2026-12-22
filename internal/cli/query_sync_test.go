@@ -95,9 +95,6 @@ func TestSyncMessagesQueryRequiresDiscordServices(t *testing.T) {
 func TestHasBoolFlag(t *testing.T) {
 	t.Parallel()
 
-	require.True(t, hasBoolFlag([]string{"--sync"}, "--sync"))
-	require.True(t, hasBoolFlag([]string{"--sync=true"}, "--sync"))
-	require.False(t, hasBoolFlag([]string{"--other"}, "--sync"))
 	require.True(t, boolFlagEnabled([]string{"--sync"}, "--sync"))
 	require.True(t, boolFlagEnabled([]string{"--sync=true"}, "--sync"))
 	require.False(t, boolFlagEnabled([]string{"--sync=false"}, "--sync"))

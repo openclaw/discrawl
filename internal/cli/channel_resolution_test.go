@@ -79,7 +79,7 @@ func TestChannelResolverDrivesLocalQueriesAndReportsAmbiguity(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	rt := &runtime{ctx: ctx, cfg: cfg, store: s, stdout: &out, stderr: &bytes.Buffer{}, logger: discardLogger()}
+	rt := &runtime{ctx: ctx, configPath: cfgPath, cfg: cfg, store: s, stdout: &out, stderr: &bytes.Buffer{}, logger: discardLogger()}
 	err = rt.runChannelsResolve([]string{"help", "--json"})
 	require.Error(t, err)
 	require.ErrorContains(t, err, "channel=c1")
@@ -93,6 +93,7 @@ func TestChannelResolverDrivesLocalQueriesAndReportsAmbiguity(t *testing.T) {
 	require.NoError(t, json.Unmarshal(out.Bytes(), &resolution))
 	require.Equal(t, "c1", resolution.Selected.ChannelID)
 
+	rt.store = nil
 	err = rt.runSearch([]string{"--channel", "help", "needle"})
 	require.ErrorContains(t, err, "channel=c1")
 	out.Reset()

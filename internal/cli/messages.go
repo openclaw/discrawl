@@ -66,57 +66,59 @@ func (r *runtime) runMessages(args []string) error {
 	if *all {
 		*limit = 0
 	}
-	if *syncNow {
-		if err := r.syncMessagesQuery(*channel, *guildFlag, *guildsFlag); err != nil {
-			return err
+	return r.withMessageQuery(*dm, *syncNow, func() error {
+		if *syncNow {
+			if err := r.syncMessagesQuery(*channel, *guildFlag, *guildsFlag); err != nil {
+				return err
+			}
 		}
-	}
 
-	opts := store.MessageListOptions{
-		GuildIDs:     guildIDs,
-		Channel:      *channel,
-		Author:       *author,
-		Since:        sinceTime,
-		Before:       beforeTime,
-		Limit:        *limit,
-		Last:         *last,
-		IncludeEmpty: *includeEmpty,
-	}
-	if r.cfg.RemoteCloudReadOnly() {
-		rows, err := r.runRemoteMessages(opts, *dm)
+		opts := store.MessageListOptions{
+			GuildIDs:     guildIDs,
+			Channel:      *channel,
+			Author:       *author,
+			Since:        sinceTime,
+			Before:       beforeTime,
+			Limit:        *limit,
+			Last:         *last,
+			IncludeEmpty: *includeEmpty,
+		}
+		if r.cfg.RemoteCloudReadOnly() {
+			rows, err := r.runRemoteMessages(opts, *dm)
+			if err != nil {
+				return err
+			}
+			return r.print(rows)
+		}
+		if strings.TrimSpace(opts.Channel) != "" {
+			channelQuery := normalizeChannelQuery(opts.Channel)
+			if isDiscordID(channelQuery) {
+				opts.Channel = channelQuery
+			} else {
+				resolution, err := r.resolveLocalChannel(channelQuery, guildIDs)
+				if err != nil {
+					if resolution.Status != "not_found" || !*syncNow {
+						return err
+					}
+				} else {
+					opts.Channel = resolution.Selected.ChannelID
+				}
+			}
+		}
+		rows, err := r.store.ListMessages(r.ctx, opts)
 		if err != nil {
 			return err
 		}
-		return r.print(rows)
-	}
-	if strings.TrimSpace(opts.Channel) != "" {
-		channelQuery := normalizeChannelQuery(opts.Channel)
-		if isDiscordID(channelQuery) {
-			opts.Channel = channelQuery
-		} else {
-			resolution, err := r.resolveLocalChannel(channelQuery, guildIDs)
-			if err != nil {
-				if resolution.Status != "not_found" || !*syncNow {
-					return err
-				}
-			} else {
-				opts.Channel = resolution.Selected.ChannelID
+		if len(rows) == 0 && strings.TrimSpace(opts.Author) == "" {
+			if scope, ok := r.listMessagesScope(opts.Channel, opts.GuildIDs, opts.IncludeEmpty); ok {
+				r.explainEmptyMessages(scope, zeroResultWindow{
+					hours: *hours, days: *days, sinceRaw: *since, beforeRaw: *before,
+					since: sinceTime, before: beforeTime,
+				})
 			}
 		}
-	}
-	rows, err := r.store.ListMessages(r.ctx, opts)
-	if err != nil {
-		return err
-	}
-	if len(rows) == 0 && strings.TrimSpace(opts.Author) == "" {
-		if scope, ok := r.listMessagesScope(opts.Channel, opts.GuildIDs, opts.IncludeEmpty); ok {
-			r.explainEmptyMessages(scope, zeroResultWindow{
-				hours: *hours, days: *days, sinceRaw: *since, beforeRaw: *before,
-				since: sinceTime, before: beforeTime,
-			})
-		}
-	}
-	return r.print(rows)
+		return r.print(rows)
+	})
 }
 
 func validateMessageBounds(hours, days int, since string, limit, last int) error {

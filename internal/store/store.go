@@ -88,7 +88,11 @@ type SearchOptions struct {
 	GuildIDs     []string
 	Channel      string
 	Author       string
+	Since        time.Time
+	Before       time.Time
 	Limit        int
+	Last         int
+	All          bool
 	IncludeEmpty bool
 }
 

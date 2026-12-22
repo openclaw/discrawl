@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Restore the Guides and Commands links on discrawl.sh and keep wide tables readable on phones.
+- Honor time filters, `--last`, `--all` and uncapped `--limit 0` in `dms --search`, including multilingual and fallback searches.
+- Accept dash-prefixed queries and channel names after `--` in `search` and `channels resolve`. Reject negative search limits.
+- Skip Git snapshot refresh for local `-dm` searches, messages and attachments, just as for `--dm`.
 
 ## 0.25.0 - 2026-12-21
 

@@ -15,12 +15,6 @@ func (s *Store) searchMessagesMultilingual(
 	ctx context.Context,
 	opts SearchOptions,
 ) ([]SearchResult, error) {
-	if strings.TrimSpace(opts.Query) == "" {
-		return nil, nil
-	}
-	if opts.Limit <= 0 {
-		opts.Limit = 20
-	}
 	for _, language := range s.lexicalLanguages() {
 		var identity string
 		err := s.db.QueryRowContext(ctx, `select coalesce(cursor, '') from sync_state where scope = ?`, lexicalFTSScope(language)).Scan(&identity)
@@ -30,6 +24,9 @@ func (s *Store) searchMessagesMultilingual(
 		if identity != s.lexicalTokenizers[language].Identity() {
 			return nil, fmt.Errorf("%s lexical index needs rebuilding; run discrawl lexical rebuild with this configuration", language)
 		}
+	}
+	if opts.chronological() {
+		return s.searchFTSMatches(ctx, opts)
 	}
 	candidateLimit := searchCandidateLimit(opts.Limit)
 	rankings := make([][]SearchResult, 0, len(s.lexicalTokenizers)+1)
@@ -72,6 +69,26 @@ func (s *Store) searchMessagesMultilingual(
 	return fuseLexicalSearchResults(rankings, opts.Limit), nil
 }
 
+func ftsFilters(table, queryText string, opts SearchOptions) ([]string, []any) {
+	args := []any{queryText}
+	clauses := []string{table + " match ?"}
+	if len(opts.GuildIDs) > 0 {
+		clauses = append(clauses, table+".guild_id in ("+placeholders(len(opts.GuildIDs))+")")
+		for _, guildID := range opts.GuildIDs {
+			args = append(args, guildID)
+		}
+	}
+	if strings.TrimSpace(opts.Channel) != "" {
+		clause, values := channelFilter(opts.Channel, table+".channel_id", "("+table+".channel_id = ? or "+table+".channel_name like ?)", opts.Channel, "%"+opts.Channel+"%")
+		clauses, args = append(clauses, clause), append(args, values...)
+	}
+	if strings.TrimSpace(opts.Author) != "" {
+		clauses = append(clauses, "("+table+".author_id = ? or "+table+".author_name like ?)")
+		args = append(args, opts.Author, "%"+opts.Author+"%")
+	}
+	return appendMessageWindow(clauses, args, opts.Since, opts.Before)
+}
+
 func lexicalQuery(ctx context.Context, tokenizer LexicalTokenizer, text string) (string, error) {
 	groups, err := tokenizer.QueryGroups(ctx, text)
 	if err != nil {
@@ -103,22 +120,7 @@ func (s *Store) searchMessagesFTSTable(
 	opts SearchOptions,
 	limit int,
 ) ([]SearchResult, error) {
-	args := []any{queryText}
-	clauses := []string{table + " match ?"}
-	if len(opts.GuildIDs) > 0 {
-		clauses = append(clauses, table+".guild_id in ("+placeholders(len(opts.GuildIDs))+")")
-		for _, guildID := range opts.GuildIDs {
-			args = append(args, guildID)
-		}
-	}
-	if strings.TrimSpace(opts.Channel) != "" {
-		clause, values := channelFilter(opts.Channel, table+".channel_id", "("+table+".channel_id = ? or "+table+".channel_name like ?)", opts.Channel, "%"+opts.Channel+"%")
-		clauses, args = append(clauses, clause), append(args, values...)
-	}
-	if strings.TrimSpace(opts.Author) != "" {
-		clauses = append(clauses, "("+table+".author_id = ? or "+table+".author_name like ?)")
-		args = append(args, opts.Author, "%"+opts.Author+"%")
-	}
+	clauses, args := ftsFilters(table, queryText, opts)
 	if !opts.IncludeEmpty {
 		clauses = append(clauses, "trim(coalesce(m.normalized_content, '')) <> ''")
 	}

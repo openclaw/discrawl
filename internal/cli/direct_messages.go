@@ -58,10 +58,16 @@ func (r *runtime) runDirectMessages(args []string) error {
 	if query := strings.TrimSpace(*search); query != "" {
 		opts := store.SearchOptions{
 			Query:        query,
+			Since:        sinceTime,
+			Before:       beforeTime,
+			All:          *all || *limit == 0 || *last == 0,
 			GuildIDs:     []string{store.DirectMessageGuildID},
 			Channel:      *with,
 			Limit:        *limit,
 			IncludeEmpty: *includeEmpty,
+		}
+		if flagPassed(fs, "last") {
+			opts.Last = *last
 		}
 		results, err := r.store.SearchMessages(r.ctx, opts)
 		if err != nil {

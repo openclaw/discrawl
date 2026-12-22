@@ -10,6 +10,7 @@ discrawl dms --with Molty --last 20
 discrawl dms --with 1456464433768300635 --all
 discrawl dms --search "launch checklist"
 discrawl dms --with Molty --search "invoice"
+discrawl dms --search "invoice" --since 2026-03-01T00:00:00Z --before 2026-04-01T00:00:00Z --last 10
 ```
 
 ## Default output
@@ -25,7 +26,11 @@ discrawl dms --with Molty --search "invoice"
 - `--with <name|id>` - switches to message output for that DM conversation (unless `--list` is also set)
 - `--list` - keep the channel-summary listing even when `--with` is set
 - `--search <query>` - search only local DM messages
+- `--hours <n>`, `--days <n>` or `--since <RFC3339>` - include messages from the start time onward
+- `--before <RFC3339>` - exclude messages at or after this time
 - `--last <n>` / `--all` / `--limit <n>` - same slicing as [`messages`](messages.html)
+
+Search applies time filters before selecting matches. By default it returns up to 50 hits in search order. Use `--limit` to change that cap. For chronological output, use `--last` for the newest matches or `--all` for every match. Both print oldest first. As in DM listings, an explicit `--last 0` or `--limit 0` also selects all matches.
 
 ## Notes
 
