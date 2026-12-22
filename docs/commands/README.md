@@ -2,6 +2,16 @@
 
 Start with [`wiretap`](wiretap.md) to search the Discord Desktop cache or [`init`](init.md) to set up a bot. Run `discrawl help <command>` for the flags supported by your installed version.
 
+Omit optional flags to keep their defaults. A missing, empty or whitespace-only
+value or target exits with status 2 before Discrawl opens the configuration or
+archive. For a value starting with a dash, use `--author=-name`. Put literal
+positional arguments after `--`, as in `discrawl search -- "--help"`.
+
+Before `--`, `-h` and `--help` show the most specific command's help even after
+a positional argument or a flag waiting for a value. For example,
+`discrawl members show --messages --help` prints the same help as
+`discrawl help members show`.
+
 ## Collect messages
 
 - [`init`](init.md) discovers guilds and writes the bot configuration.

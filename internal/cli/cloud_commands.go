@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,7 +23,7 @@ const (
 )
 
 func (r *runtime) runCloud(args []string) error {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+	if len(args) == 0 {
 		return printCommandUsage(r.stdout, []string{"cloud"})
 	}
 	switch args[0] {
@@ -37,21 +36,17 @@ func (r *runtime) runCloud(args []string) error {
 
 func (r *runtime) runCloudPublish(args []string) error {
 	fs := flag.NewFlagSet("cloud publish", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	remoteEndpoint := fs.String("remote", "", "")
 	archive := fs.String("archive", "", "")
 	tokenEnv := fs.String("token-env", "", "")
 	sqliteOnly := fs.Bool("sqlite-only", false, "")
 	exportPath := fs.String("export-only", "", "")
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
 	}
 	if *jsonOut {
 		r.json = true
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("cloud publish takes flags only"))
 	}
 	return r.withLocalStoreReadOnly(func() error {
 		if r.store == nil {

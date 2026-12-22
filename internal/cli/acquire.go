@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"io"
 	"os"
 	"strings"
 	"time"
@@ -27,9 +26,9 @@ now. This command opens no SQLite store or local outbox and starts no schedule.
 It does not collect old-message edits or imply complete channel history.
 `
 
-func runAcquire(ctx context.Context, args []string, stdout io.Writer) error {
+func (r *runtime) runAcquire(args []string) error {
+	ctx, stdout := r.ctx, r.stdout
 	fs := flag.NewFlagSet("acquire", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	origin := fs.String("api-url", "", "")
 	source := fs.String("source", "", "")
 	guild := fs.String("guild", "", "")
@@ -40,10 +39,10 @@ func runAcquire(ctx context.Context, args []string, stdout io.Writer) error {
 	horizon := fs.String("horizon", "", "")
 	maxPages := fs.Int("max-pages", 100, "")
 	timeout := fs.Duration("timeout", 10*time.Minute, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(errors.New("invalid acquire options"))
 	}
-	if fs.NArg() != 0 || *timeout < time.Second || *timeout > time.Hour || *maxPages < 1 || *maxPages > 10000 || *publisherEnv == *botEnv {
+	if *timeout < time.Second || *timeout > time.Hour || *maxPages < 1 || *maxPages > 10000 || *publisherEnv == *botEnv {
 		return usageErr(errors.New("acquire requires separate credentials and bounded options"))
 	}
 	token := func(name string) (string, error) {

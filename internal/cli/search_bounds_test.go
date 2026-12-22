@@ -90,10 +90,10 @@ func TestDMOptionsSkipUnavailableShare(t *testing.T) {
 	for _, args := range [][]string{
 		{"search", "-dm", "work"},
 		{"search", "work", "-dm=true"},
-		{"search", "--dm", "--author", "-dm=false", "work"},
-		{"search", "--author", "--", "--dm", "work"},
-		{"messages", "--dm", "--author", "-dm=false"},
-		{"attachments", "--dm", "--filename", "-dm=false"},
+		{"search", "--dm", "--author=-dm=false", "work"},
+		{"search", "--author=--", "--dm", "work"},
+		{"messages", "--dm", "--author=-dm=false"},
+		{"attachments", "--dm", "--filename=-dm=false"},
 		{"messages", "-dm", "--last", "1"},
 		{"attachments", "-dm", "--all"},
 	} {

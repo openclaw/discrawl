@@ -2,8 +2,6 @@ package cli
 
 import (
 	"errors"
-	"slices"
-	"strings"
 
 	"github.com/openclaw/discrawl/internal/syncer"
 )
@@ -75,43 +73,4 @@ func (r *runtime) withMessageQuery(dm, syncNow bool, fn func() error) error {
 		return r.withMessagesSyncServices(fn)
 	}
 	return r.withLocalStoreRead(!dm, fn)
-}
-
-func boolFlagEnabled(args []string, names ...string) bool {
-	for _, arg := range slices.Backward(args) {
-		name, value, explicit := strings.Cut(arg, "=")
-		if !slices.Contains(names, name) {
-			continue
-		}
-		if !explicit {
-			return true
-		}
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "1", "t", "true", "y", "yes", "on":
-			return true
-		}
-		return false
-	}
-	return false
-}
-
-func hasHelpArg(args []string) bool {
-	for _, arg := range args {
-		if arg == "help" || arg == "--help" || arg == "-h" {
-			return true
-		}
-	}
-	return false
-}
-
-func hasHelpFlag(args []string) bool {
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if arg == "--help" || arg == "-h" {
-			return true
-		}
-	}
-	return false
 }

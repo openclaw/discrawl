@@ -11,15 +11,11 @@ import (
 
 func (r *runtime) runReport(args []string) error {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	readmePath := fs.String("readme", "", "")
 	published := fs.Bool("published", false, "")
 	fieldNotes := fs.Bool("field-notes", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("report takes no positional arguments"))
 	}
 	if *fieldNotes && (!*published || *readmePath == "") {
 		return usageErr(errors.New("report --field-notes requires --published and --readme"))

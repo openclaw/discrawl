@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"strings"
 
 	"github.com/openclaw/crawlkit/tui"
@@ -14,16 +13,6 @@ import (
 
 func (r *runtime) runTUI(args []string) error {
 	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
-	fs.SetOutput(r.stderr)
-	fs.Usage = func() {
-		_, _ = fmt.Fprintln(fs.Output(), "Usage of tui:")
-		fs.PrintDefaults()
-		_, _ = fmt.Fprintln(fs.Output())
-		_, _ = fmt.Fprintln(fs.Output(), tui.ControlsHelp())
-	}
-	if hasHelpArg(args) {
-		fs.SetOutput(r.stdout)
-	}
 	channel := fs.String("channel", "", "channel id")
 	author := fs.String("author", "", "author/user id")
 	limit := fs.Int("limit", 200, "row limit")
@@ -32,21 +21,11 @@ func (r *runtime) runTUI(args []string) error {
 	guildsFlag := fs.String("guilds", "", "comma-separated guild ids")
 	guildFlag := fs.String("guild", "", "guild id")
 	jsonOut := fs.Bool("json", false, "write browser rows as JSON")
-	if len(args) == 1 && args[0] == "help" {
-		fs.Usage()
-		return nil
-	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
 	}
 	if *jsonOut {
 		r.json = true
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("tui takes flags only"))
 	}
 	if *limit <= 0 {
 		return usageErr(errors.New("tui --limit must be positive"))

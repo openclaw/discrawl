@@ -95,13 +95,19 @@ func TestSyncMessagesQueryRequiresDiscordServices(t *testing.T) {
 func TestHasBoolFlag(t *testing.T) {
 	t.Parallel()
 
-	require.True(t, boolFlagEnabled([]string{"--sync"}, "--sync"))
-	require.True(t, boolFlagEnabled([]string{"--sync=true"}, "--sync"))
-	require.False(t, boolFlagEnabled([]string{"--sync=false"}, "--sync"))
-	require.False(t, boolFlagEnabled([]string{"--sync", "--sync=false"}, "--sync"))
-	require.True(t, boolFlagEnabled([]string{"--sync=false", "--sync"}, "--sync"))
-	require.False(t, boolFlagEnabled([]string{"--other"}, "--sync"))
-	require.False(t, boolFlagEnabled([]string{"--replay-failures-only", "-replay-failures-only=false"}, "--replay-failures-only", "-replay-failures-only"))
+	unsafe := func(args ...string) bool {
+		fs, err := parseCommand(append([]string{"sql"}, args...))
+		require.NoError(t, err)
+		return flagEnabled(fs, "unsafe")
+	}
+	require.True(t, unsafe("--unsafe"))
+	require.True(t, unsafe("--unsafe=true"))
+	require.False(t, unsafe("--unsafe=false"))
+	require.False(t, unsafe("--unsafe", "-unsafe=false"))
+	require.True(t, unsafe("--unsafe=false", "--unsafe"))
+	require.False(t, unsafe("--", "--unsafe"))
+	_, err := parseCommand([]string{"sql", "select", "--unsafe"})
+	require.ErrorContains(t, err, "before positional arguments")
 }
 
 func TestIsDiscordID(t *testing.T) {

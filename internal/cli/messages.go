@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"flag"
-	"io"
 	"strings"
 
 	"github.com/openclaw/discrawl/internal/store"
@@ -13,7 +12,6 @@ const defaultMessageLimit = 200
 
 func (r *runtime) runMessages(args []string) error {
 	fs := flag.NewFlagSet("messages", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	channel := fs.String("channel", "", "")
 	author := fs.String("author", "", "")
 	hours := fs.Int("hours", 0, "")
@@ -28,11 +26,8 @@ func (r *runtime) runMessages(args []string) error {
 	dm := fs.Bool("dm", false, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("messages takes flags only"))
 	}
 	if err := validateMessageBounds(*hours, *days, *since, *limit, *last); err != nil {
 		return err

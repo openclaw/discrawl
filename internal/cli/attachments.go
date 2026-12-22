@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"flag"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -101,7 +100,6 @@ func filterMissingAttachmentMedia(cacheDir string, rows []store.AttachmentRow) [
 }
 
 func (r *runtime) parseAttachmentListFlags(fs *flag.FlagSet, args []string) (store.AttachmentListOptions, error) {
-	fs.SetOutput(io.Discard)
 	channel := fs.String("channel", "", "")
 	author := fs.String("author", "", "")
 	messageID := fs.String("message", "", "")
@@ -117,11 +115,8 @@ func (r *runtime) parseAttachmentListFlags(fs *flag.FlagSet, args []string) (sto
 	dm := fs.Bool("dm", false, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return store.AttachmentListOptions{}, usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return store.AttachmentListOptions{}, usageErr(errors.New(fs.Name() + " takes flags only"))
 	}
 	if *hours < 0 || *days < 0 || *limit < 0 {
 		return store.AttachmentListOptions{}, usageErr(errors.New("--hours, --days, and --limit must be >= 0"))

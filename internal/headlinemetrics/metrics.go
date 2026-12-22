@@ -276,6 +276,11 @@ func loadConfig(path string) (Config, error) {
 	return c, nil
 }
 
+func CommandFlags(command string) (*flag.FlagSet, *string) {
+	flags := flag.NewFlagSet("metrics "+command, flag.ContinueOnError)
+	return flags, flags.String("config", "", "metrics JSON configuration (separate from archive config)")
+}
+
 func Run(ctx context.Context, args []string, owner string, collect Collector, in io.Reader, out, errout io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		_, err := io.WriteString(out, Usage)
@@ -285,10 +290,9 @@ func Run(ctx context.Context, args []string, owner string, collect Collector, in
 	if command != "collect" && command != "import" && command != "status" {
 		return errors.New("unknown metrics command")
 	}
-	flags := flag.NewFlagSet("metrics "+command, flag.ContinueOnError)
+	flags, configPath := CommandFlags(command)
 	flags.SetOutput(errout)
 	flags.Usage = func() { _, _ = io.WriteString(out, Usage) }
-	configPath := flags.String("config", "", "metrics JSON configuration (separate from archive config)")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil

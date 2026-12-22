@@ -60,7 +60,8 @@ type deliveryResult struct {
 	OwnedKeysCount      int64  `json:"owned_keys_count,omitempty"`
 }
 
-func runDelivery(ctx context.Context, args []string, stdout io.Writer) error {
+func (r *runtime) runDelivery(args []string) error {
+	ctx, stdout := r.ctx, r.stdout
 	if len(args) == 0 {
 		_, err := io.WriteString(stdout, deliveryUsage)
 		return err
@@ -70,7 +71,6 @@ func runDelivery(ctx context.Context, args []string, stdout io.Writer) error {
 		return usageErr(errors.New("delivery requires prepare-retained, prepare-seed, init, capture, drain or cycle"))
 	}
 	fs := flag.NewFlagSet("delivery "+op, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	options := deliveryOptions{maxParts: remote.MaxChangeParts}
 	if op != "prepare-seed" && op != "prepare-retained" {
 		fs.StringVar(&options.outboxPath, "outbox", "", "")
@@ -111,10 +111,10 @@ func runDelivery(ctx context.Context, args []string, stdout io.Writer) error {
 		fs.StringVar(&options.tokenEnv, "token-env", "", "")
 		fs.IntVar(&options.maxParts, "max-parts", remote.MaxChangeParts, "")
 	}
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := r.parseFlags(fs, args[1:]); err != nil {
 		return usageErr(errors.New("invalid delivery flags; see discrawl delivery --help"))
 	}
-	if fs.NArg() != 0 || (op != "prepare-seed" && op != "prepare-retained" && options.outboxPath == "") || *timeout <= 0 {
+	if (op != "prepare-seed" && op != "prepare-retained" && options.outboxPath == "") || *timeout <= 0 {
 		return usageErr(errors.New("delivery requires explicit paths, positive timeout and flags only"))
 	}
 	if ((op == "prepare-seed" || op == "prepare-retained") && (options.sourcePath == "" || options.outputPath == "" || options.guilds == "")) ||

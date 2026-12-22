@@ -9,7 +9,13 @@ discrawl sql 'select count(*) as messages from messages'
 echo 'select guild_id, count(*) from messages group by guild_id' | discrawl sql -
 ```
 
-`-` reads SQL from stdin.
+`-` reads SQL from stdin. Use it as the only positional argument and place
+all options before it or before the first SQL word.
+
+Put the option delimiter before the statement, as in `discrawl sql -- SELECT -1`.
+Discrawl rejects a standalone `--` after SQL has started because it could also
+start a SQL comment. To include comments, quote the whole statement or read it
+from stdin.
 
 ## Notes
 

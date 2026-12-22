@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 
@@ -13,15 +11,11 @@ import (
 
 func (r *runtime) runChannelsResolve(args []string) error {
 	fs := flag.NewFlagSet("channels resolve", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	guild := fs.String("guild", "", "")
 	guilds := fs.String("guilds", "", "")
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(permuteQueryFlags(fs, args)); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 1 {
-		return usageErr(errors.New("channels resolve requires one channel id or name"))
 	}
 	if *jsonOut {
 		r.json = true

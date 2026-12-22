@@ -3,11 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -55,13 +55,22 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 			runErr = &publicError{err: runErr}
 		}
 	}()
-	if len(args) == 0 || rootHelpRequested(args, "config") {
-		return printUsage(stdout)
+	parser, err := kong.New(&global, kong.Name("discrawl"), kong.NoDefaultHelp(), kong.Writers(stdout, stderr), kong.Exit(func(int) {}))
+	if err != nil {
+		return err
 	}
-	if err := parseKongArgs(&global, args, "discrawl", stdout, stderr); err != nil {
+	root := rootFlags(parser)
+	if topic, ok := helpTopic(args, root); ok {
+		if len(topic) == 0 {
+			return printUsage(stdout)
+		}
+		return printCommandUsage(stdout, topic)
+	}
+	_, parseErr := parser.Parse(args)
+	if parseErr != nil {
 		// Kong traces flags before applying them. Preserve this opt-in on
 		// parse failure without interpreting command arguments as root flags.
-		if parsed, ok := errors.AsType[*kong.ParseError](err); ok && parsed.Context != nil {
+		if parsed, ok := errors.AsType[*kong.ParseError](parseErr); ok && parsed.Context != nil {
 			for _, path := range parsed.Context.Path {
 				if path.Flag != nil && path.Flag.Name == "public-errors" {
 					if value := parsed.Context.Value(path); value.IsValid() {
@@ -70,41 +79,34 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 				}
 			}
 		}
+	}
+	if err := validateArgs(root, args); err != nil {
 		return usageErr(err)
 	}
+	if parseErr != nil {
+		return usageErr(parseErr)
+	}
+	rest := global.Args
 	if global.Version {
+		if len(rest) > 0 && rest[0] != "help" {
+			if _, err := parseCommand(rest); err != nil {
+				return usageErr(err)
+			}
+		}
 		_, _ = io.WriteString(stdout, currentVersion()+"\n")
 		return nil
 	}
-	rest := global.Args
-	if len(rest) == 0 || rest[0] == "--help" || rest[0] == "-h" || (rest[0] == "help" && len(rest) == 1) {
+	if len(rest) == 0 || (rest[0] == "help" && len(rest) == 1) {
 		return printUsage(stdout)
 	}
 	if rest[0] == "help" {
 		return printCommandUsage(stdout, rest[1:])
 	}
-	if topic, ok := earlyCommandHelpTopic(rest); ok {
-		return printCommandUsage(stdout, topic)
-	}
-	if rest[0] == "version" {
-		_, _ = io.WriteString(stdout, currentVersion()+"\n")
-		return nil
-	}
-	if rest[0] == "metrics" {
-		// Metrics have their own explicit config and database; do not initialize
-		// archive services, resolve credentials, or run archive update checks.
-		return headlinemetrics.Run(ctx, rest[1:], "discrawl", headlinemetrics.CollectDiscord, os.Stdin, stdout, stderr)
-	}
-	if rest[0] == "maintenance" {
-		return runMaintenance(ctx, rest[1:], stdout)
-	}
-	if rest[0] == "acquire" {
-		return runAcquire(ctx, rest[1:], stdout)
-	}
-	if rest[0] == "delivery" {
-		// Delivery owns explicit source/outbox paths and never loads collector
-		// configuration, checks for releases, or starts provider acquisition.
-		return runDelivery(ctx, rest[1:], stdout)
+	if len(rest) == 2 && rest[1] == "help" {
+		switch rest[0] {
+		case "tui", "sql", "attachments", "metrics":
+			return printCommandUsage(stdout, rest[:1])
+		}
 	}
 	level := slog.LevelInfo
 	if global.Quiet {
@@ -114,15 +116,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) (runErr e
 		level = slog.LevelDebug
 	}
 	runtime := &runtime{
+		configPath: global.Config,
 		ctx:        ctx,
-		configPath: config.ResolvePath(global.Config),
 		stdout:     stdout,
 		stderr:     stderr,
 		json:       global.JSON,
 		plain:      global.Plain,
 		logger:     slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
 	}
-	runtime.maybeNotifyRelease(rest)
 	return runtime.dispatch(rest)
 }
 
@@ -218,23 +219,6 @@ func printKongUsage(stdout io.Writer) error {
 	return nil
 }
 
-func earlyCommandHelpTopic(rest []string) ([]string, bool) {
-	if len(rest) < 2 || rest[0] == "tui" || !hasHelpFlag(rest[1:]) {
-		return nil, false
-	}
-	if len(rest) >= 3 {
-		topic := canonicalHelpTopic(strings.Join(rest[:2], " "))
-		if _, ok := commandUsage[topic]; ok {
-			return strings.Fields(topic), true
-		}
-	}
-	topic := canonicalHelpTopic(rest[0])
-	if _, ok := commandUsage[topic]; !ok {
-		return nil, false
-	}
-	return []string{topic}, true
-}
-
 func canonicalHelpTopic(topic string) string {
 	if topic == "tap" || topic == "cache-import" {
 		return "wiretap"
@@ -245,48 +229,8 @@ func canonicalHelpTopic(topic string) string {
 	return topic
 }
 
-func rootHelpRequested(args []string, valueFlags ...string) bool {
-	valueFlagSet := make(map[string]struct{}, len(valueFlags))
-	for _, flag := range valueFlags {
-		valueFlagSet[flag] = struct{}{}
-	}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--help" || arg == "-h" || (arg == "help" && i == len(args)-1) {
-			return true
-		}
-		if !strings.HasPrefix(arg, "-") {
-			return false
-		}
-		if name, ok := strings.CutPrefix(arg, "--"); ok {
-			if strings.Contains(name, "=") {
-				continue
-			}
-			if _, ok := valueFlagSet[name]; ok {
-				i++
-			}
-		}
-	}
-	return false
-}
-
-func parseKongArgs(target any, args []string, name string, stdout, stderr io.Writer, options ...kong.Option) error {
-	opts := []kong.Option{
-		kong.Name(name),
-		kong.NoDefaultHelp(),
-		kong.Writers(stdout, stderr),
-		kong.Exit(func(int) {}),
-	}
-	opts = append(opts, options...)
-	parser, err := kong.New(target, opts...)
-	if err != nil {
-		return err
-	}
-	_, err = parser.Parse(args)
-	return err
-}
-
 type runtime struct {
+	inspectFlags   func(*flag.FlagSet)
 	ctx            context.Context
 	configPath     string
 	cfg            config.Config
@@ -370,6 +314,22 @@ type repairOffsetConfigurer interface {
 }
 
 func (r *runtime) dispatch(rest []string) error {
+	fs, err := parseCommand(rest)
+	if err != nil {
+		return usageErr(err)
+	}
+	switch rest[0] {
+	case "version":
+		_, _ = io.WriteString(r.stdout, currentVersion()+"\n")
+		return nil
+	case "metrics":
+		return headlinemetrics.Run(r.ctx, rest[1:], "discrawl", headlinemetrics.CollectDiscord, os.Stdin, r.stdout, r.stderr)
+	case "maintenance", "acquire", "delivery":
+		// These commands own their paths and never load the archive config.
+		return commandParsers[rest[0]](r, rest[1:])
+	}
+	r.configPath = config.ResolvePath(r.configPath)
+	r.maybeNotifyRelease(rest)
 	if r.configuredForCloudReadOnly() {
 		switch rest[0] {
 		case "metadata", "check-update", "search", "messages", "status", "doctor", "subscribe-cloud", "remote", "whoami":
@@ -379,32 +339,20 @@ func (r *runtime) dispatch(rest []string) error {
 			return usageErr(fmt.Errorf("%s is not available in cloud mode; use an API-backed command", rest[0]))
 		}
 	}
+	run := func() error {
+		return commandParsers[canonicalHelpTopic(rest[0])](r, rest[1:])
+	}
 	switch rest[0] {
-	case "metadata":
-		return r.runMetadata(rest[1:])
-	case "check-update":
-		return r.runCheckUpdate(rest[1:])
-	case "init":
-		return r.runInit(rest[1:])
-	case "sync":
-		updateMode, err := syncShareUpdateMode(rest[1:])
-		if err != nil {
-			return usageErr(err)
-		}
-		return r.withLocalStoreUpdateLocked(updateMode, func() error { return r.runSync(rest[1:]) })
+	case "metadata", "check-update", "init", "search", "messages", "attachments", "subscribe", "subscribe-cloud", "doctor":
+		return run()
 	case "tail":
 		operation := "tail-starting"
-		if boolFlagEnabled(rest[1:], "--replay-failures-only", "-replay-failures-only") {
+		if flagEnabled(fs, "replay-failures-only") {
 			operation = "tail-failure-replay"
 		}
-		return r.withServicesLockedOperation(true, operation, func() error { return r.runTail(rest[1:]) })
-	case "wiretap", "tap", "cache-import":
-		return r.withConfig(func() error { return r.runWiretap(rest[1:]) })
-	case "search":
-		if hasHelpFlag(rest[1:]) {
-			return printCommandUsage(r.stdout, []string{"search"})
-		}
-		return r.runSearch(rest[1:])
+		return r.withServicesLockedOperation(true, operation, run)
+	case "sync", "wiretap", "tap", "cache-import", "diagnostics":
+		return r.withConfig(run)
 	case "lexical":
 		if len(rest) != 2 || rest[1] != "rebuild" {
 			return usageErr(errors.New("usage: discrawl lexical rebuild"))
@@ -419,81 +367,41 @@ func (r *runtime) dispatch(rest []string) error {
 			_, err := fmt.Fprintln(r.stdout, "Lexical indexes rebuilt.")
 			return err
 		})
-	case "tui":
-		if hasHelpArg(rest[1:]) {
-			return r.runTUI(rest[1:])
-		}
-		return r.withLocalStoreReadOnly(func() error { return r.runTUI(rest[1:]) })
-	case "messages":
-		if hasHelpFlag(rest[1:]) {
-			return printCommandUsage(r.stdout, []string{"messages"})
-		}
-		return r.runMessages(rest[1:])
-	case "digest":
-		return r.withLocalStoreRead(true, func() error { return r.runDigest(rest[1:]) })
+	case "tui", "coverage", "failures":
+		return r.withLocalStoreReadOnly(run)
+	case "digest", "mentions", "report":
+		return r.withLocalStoreRead(true, run)
 	case "analytics":
 		return r.runAnalytics(rest[1:])
 	case "dms":
-		return r.withLocalStoreRead(false, func() error { return r.runDirectMessages(rest[1:]) })
-	case "mentions":
-		return r.withLocalStoreRead(true, func() error { return r.runMentions(rest[1:]) })
-	case "attachments":
-		if hasHelpArg(rest[1:]) {
-			return printCommandUsage(r.stdout, []string{"attachments"})
-		}
-		return r.runAttachments(rest[1:])
+		return r.withLocalStoreRead(false, run)
 	case "embed":
-		return r.withLocalStoreLocked(true, func() error { return r.runEmbed(rest[1:]) })
+		return r.withLocalStoreLocked(true, run)
 	case "sql":
-		if hasHelpArg(rest[1:]) {
-			return printCommandUsage(r.stdout, []string{"sql"})
+		if flagEnabled(fs, "unsafe") {
+			return r.withLocalStoreLocked(true, run)
 		}
-		if boolFlagEnabled(rest[1:], "--unsafe") {
-			return r.withLocalStoreLocked(true, func() error { return r.runSQL(rest[1:]) })
-		}
-		return r.withLocalStoreRead(true, func() error { return r.runSQL(rest[1:]) })
+		return r.withLocalStoreRead(true, run)
 	case "members":
 		return r.withLocalStoreRead(true, func() error { return r.runMembers(rest[1:]) })
 	case "channels":
 		return r.withLocalStoreRead(true, func() error { return r.runChannels(rest[1:]) })
 	case "status":
 		if r.configuredForCloudReadOnly() {
-			return r.withConfig(func() error { return r.runStatus(rest[1:]) })
+			return r.withConfig(run)
 		}
-		return r.withLocalStoreReadOnly(func() error { return r.runStatus(rest[1:]) })
-	case "diagnostics":
-		return r.withConfig(func() error { return r.runDiagnostics(rest[1:]) })
-	case "coverage":
-		if hasHelpFlag(rest[1:]) {
-			return printCommandUsage(r.stdout, []string{"coverage"})
+		return r.withLocalStoreReadOnly(run)
+	case "publish", "update":
+		if rest[0] == "publish" && flagEnabled(fs, "check") {
+			return r.withLocalStoreReadOnly(run)
 		}
-		return r.withLocalStoreReadOnly(func() error { return r.runCoverage(rest[1:]) })
-	case "failures":
-		if hasHelpFlag(rest[1:]) {
-			return printCommandUsage(r.stdout, []string{"failures"})
-		}
-		return r.withLocalStoreReadOnly(func() error { return r.runFailures(rest[1:]) })
-	case "report":
-		return r.withLocalStoreRead(true, func() error { return r.runReport(rest[1:]) })
-	case "publish":
-		if boolFlagEnabled(rest[1:], "--check") || boolFlagEnabled(rest[1:], "-check") {
-			return r.withLocalStoreReadOnly(func() error { return r.runPublish(rest[1:]) })
-		}
-		return r.withServicesAutoLocked(false, false, true, func() error { return r.runPublish(rest[1:]) })
+		return r.withServicesAutoLocked(false, false, true, run)
 	case "cloud":
 		return r.runCloud(rest[1:])
-	case "subscribe":
-		return r.runSubscribe(rest[1:])
-	case "subscribe-cloud":
-		return r.runSubscribeCloud(rest[1:])
 	case "remote":
 		return r.runRemote(rest[1:])
 	case "whoami":
 		return r.withConfig(func() error { return r.runRemoteWhoami(rest[1:]) })
-	case "update":
-		return r.withServicesAutoLocked(false, false, true, func() error { return r.runUpdate(rest[1:]) })
-	case "doctor":
-		return r.runDoctor(rest[1:])
 	default:
 		return usageErr(fmt.Errorf("unknown command %q", rest[0]))
 	}
@@ -532,7 +440,9 @@ func (r *runtime) withServicesLockedOperation(withDiscord bool, operation string
 }
 
 func (r *runtime) withLocalStoreLocked(autoShareUpdate bool, fn func() error) error {
-	return r.withLocalStoreUpdateLocked(boolShareUpdateMode(autoShareUpdate), fn)
+	return r.withConfig(func() error {
+		return r.withLocalStoreUpdateLocked(boolShareUpdateMode(autoShareUpdate), fn)
+	})
 }
 
 func (r *runtime) withLocalStoreRead(autoShareUpdate bool, fn func() error) error {
@@ -574,11 +484,7 @@ func (r *runtime) withLocalStoreReadUpdate(updateMode shareUpdateMode, fn func()
 }
 
 func (r *runtime) withLocalStoreUpdateLocked(updateMode shareUpdateMode, fn func() error) error {
-	cfg, err := r.loadConfigOrDefault()
-	if err != nil {
-		return err
-	}
-	dbPath, err := r.prepareLocalStore(cfg)
+	dbPath, err := r.prepareLocalStore(r.cfg)
 	if err != nil {
 		return err
 	}

@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,13 +74,9 @@ type diagnosticsCatalog struct {
 
 func (r *runtime) runDiagnostics(args []string) error {
 	fs := flag.NewFlagSet("diagnostics", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("diagnostics takes no arguments"))
 	}
 	if *jsonOut {
 		r.json = true
