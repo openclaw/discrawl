@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.25.0 - 2026-12-21
+
+**Highlights:** Preview and prune repeated message checks on demand. A CodeQL security update fixes token redaction in CI debug artifacts.
 
 - Preview and explicitly prune repeat unchanged message checks in resumable batches while retaining changes, first and latest checks, and raw observations. Thanks @Azd325.
-
+  `discrawl maintenance prune-receipts` previews by default. Pruning is manual. Stop writers and take a consistent SQLite backup before using `--apply`. To reclaim disk space, stop readers and writers, verify the backup, and run `VACUUM` separately with up to twice the database size in free space.
 - Use CodeQL Action 4.39.7 for the upstream fix to token redaction in debug artifacts.
 
 ## 0.24.0 - 2026-12-21
