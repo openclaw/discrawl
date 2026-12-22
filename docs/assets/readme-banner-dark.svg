@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-label="discrawl: server history you can actually search">
+<rect width="1280" height="400" rx="20" fill="#0b0f16"/>
+<g transform="translate(48 44) scale(0.6071428571428571)"><rect width="112" height="112" rx="22" fill="#0c0f14" stroke="#253244" stroke-width="2"/><rect x="23" y="28" width="66" height="47" rx="5" fill="none" stroke="#5fe3d4" stroke-width="5"/><path d="M23 43h66" stroke="#5fe3d4" stroke-width="4"/><circle cx="33" cy="36" r="2.8" fill="#f364a2"/><circle cx="43" cy="36" r="2.8" fill="#f7c177"/><circle cx="53" cy="36" r="2.8" fill="#5fe3d4"/><path d="M33 54h34M33 64h22" stroke="#aab3c1" stroke-width="4" stroke-linecap="round"/><path d="M25 87h40" stroke="#5fe3d4" stroke-width="6" stroke-linecap="round"/><path d="M72 87h15" stroke="#2b3547" stroke-width="6" stroke-linecap="round"/></g>
+<text x="134" y="90" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="33" font-weight="700" letter-spacing="-.5" fill="#5fe3d4">discrawl</text>
+<text x="48" y="192" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="43" font-weight="700" fill="#eef2f9">Server history</text>
+<text x="48" y="248" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="43" font-weight="700" fill="#eef2f9">you can actually</text>
+<rect x="42" y="288.5" width="167.3" height="21.5" fill="#4a1f3a"/>
+<text x="48" y="304" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="43" font-weight="700" fill="#f77fb5">search<tspan fill="#eef2f9">.</tspan></text>
+<text x="48" y="350" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="16" fill="#8d98ab">Discord in SQLite, on your own machine</text>
+<rect x="590" y="44" width="642" height="312" rx="14" fill="#070a10" stroke="#253044"/>
+<text x="620" y="90.6" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="18.6" xml:space="preserve"><tspan fill="#7f8aa0">$ </tspan><tspan fill="#5fe3d4" font-weight="700">discrawl</tspan><tspan fill="#f2f5fa"> search launch</tspan></text>
+<text x="620" y="133.3" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="18.6" xml:space="preserve"><tspan fill="#a594ff">[g1/snacks]</tspan><tspan fill="#f7c177"> linus</tspan><tspan fill="#7f8aa0"> 2026-10-11T20:41:00Z</tspan></text>
+<text x="620" y="161.8" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="18.6" xml:space="preserve"><tspan fill="#e6ebf3">No soup during launch, please</tspan></text>
+<text x="620" y="204.6" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="18.6" xml:space="preserve"><tspan fill="#a594ff">[g1/general]</tspan><tspan fill="#f7c177"> grace</tspan><tspan fill="#7f8aa0"> 2025-07-19T09:05:00Z</tspan></text>
+<text x="620" y="233.1" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="18.6" xml:space="preserve"><tspan fill="#e6ebf3">New launch window: Saturday at 7</tspan></text>
+<text x="620" y="275.9" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="18.6" xml:space="preserve"><tspan fill="#a594ff">[g1/launchpad]</tspan><tspan fill="#f7c177"> ada</tspan><tspan fill="#7f8aa0"> 2024-03-02T17:20:00Z</tspan></text>
+<text x="620" y="304.4" font-family="Menlo, 'JetBrains Mono', 'SF Mono', monospace" font-size="18.6" xml:space="preserve"><tspan fill="#e6ebf3">The launch code is taped under the desk</tspan></text>
+</svg>

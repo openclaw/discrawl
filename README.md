@@ -1,4 +1,7 @@
-# discrawl 🛰️ — Discord history, without the scroll
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-banner-dark.png">
+  <img src="docs/assets/readme-banner-light.png" alt="discrawl: server history you can actually search. Example output of discrawl search launch.">
+</picture>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/openclaw/discrawl/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/openclaw/discrawl/actions/workflows/ci.yml)
 [![GitHub release](https://img.shields.io/github/v/release/openclaw/discrawl?style=flat-square)](https://github.com/openclaw/discrawl/releases/latest)
@@ -7,9 +10,9 @@
 [![Homebrew](https://img.shields.io/badge/Homebrew-openclaw%2Ftap-FBB040?style=flat-square&logo=homebrew&logoColor=black)](https://github.com/openclaw/homebrew-tap/blob/main/Formula/discrawl.rb)
 [![Docs](https://img.shields.io/badge/docs-discrawl.sh-4C78A8?style=flat-square)](https://discrawl.sh/)
 
-![discrawl banner](docs/assets/readme-banner.jpg)
+**discrawl** keeps a copy of your Discord servers in SQLite on your own machine, so you can search it offline, query it with SQL or browse it in the terminal. It can also import the messages your Discord desktop app has cached, including direct messages.
 
-Discrawl archives Discord guild data and classifiable Discord Desktop cache messages in local SQLite for offline search, SQL, and terminal browsing. It is for people who need durable server history, local recovery of cached direct messages, or read-only access to a shared archive.
+[Install](#install) · [Quick start](#quick-start) · [Archive sources](#choose-an-archive-source) · [Documentation](https://discrawl.sh/) · [Changelog](CHANGELOG.md)
 
 ## Install
 

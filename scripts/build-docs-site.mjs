@@ -293,7 +293,7 @@ function layout({ page, html, toc, prev, next, sectionName }) {
   <meta property="og:image" content="${siteUrl}/social-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Discrawl - Discord history, local answers.">
+  <meta property="og:image:alt" content="discrawl: server history you can actually search">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeHtml(isHome ? "Discrawl" : `${page.title} - Discrawl`)}">
   <meta name="twitter:description" content="Mirror Discord into SQLite for local search, SQL, analytics, wiretap DMs, and Git-backed archive snapshots.">
@@ -369,7 +369,7 @@ function landingHero(rootPrefix) {
         <div class="hero-text">
           <p class="eyebrow">discord -> sqlite -> answers</p>
           <h1>Server history you can actually <em>search</em>.</h1>
-          <p class="lede">Discrawl mirrors Discord guilds into local SQLite so you can grep, query, and run analytics on org memory without depending on Discord search. Bring a bot token, or read everything offline from a Git snapshot.</p>
+          <p class="lede">Discrawl keeps a copy of your Discord servers in SQLite on your own machine. Search it offline, query it with SQL, or share a read-only snapshot through Git.</p>
           <div class="cta">
             <a class="cta-primary" href="${rootPrefix}install.html">Get started</a>
             <a class="cta-secondary" href="https://github.com/openclaw/discrawl" rel="noopener">View on GitHub</a>
@@ -379,12 +379,15 @@ function landingHero(rootPrefix) {
             </div>
           </div>
         </div>
-        <pre class="hero-snippet" aria-hidden="true"><code><span class="prompt">$</span> discrawl init
-<span class="comment"># discovered 3 guilds, default = maintainers</span>
-<span class="prompt">$</span> discrawl sync --full
-<span class="comment"># 312k messages, 14k attachments, fts ready</span>
-<span class="prompt">$</span> discrawl search "panic: nil pointer"
-<span class="comment"># 23 hits across 5 channels</span></code></pre>
+        <pre class="hero-snippet" aria-label="Example search"><code><span class="prompt">$</span> discrawl search launch
+<span class="comment">[g1/snacks] linus 2026-10-11T20:41:00Z</span>
+No soup during launch, please
+
+<span class="comment">[g1/general] grace 2025-07-19T09:05:00Z</span>
+New launch window: Saturday at 7
+
+<span class="comment">[g1/launchpad] ada 2024-03-02T17:20:00Z</span>
+The launch code is taped under the desk</code></pre>
       </header>
       <section class="features" aria-label="Highlights">${cards}</section>`;
 }
@@ -463,20 +466,20 @@ main{min-width:0;padding:30px clamp(20px,4.5vw,56px) 80px;max-width:1180px;margi
 .hero-home h1{font-size:clamp(2.1rem,4.6vw,3.6rem);line-height:1.02;letter-spacing:-.025em;font-weight:700;margin:0 0 18px;max-width:18ch}
 .hero-home h1 em{font-style:normal;color:var(--magenta);font-weight:700;background:linear-gradient(180deg,transparent 60%,rgba(243,100,162,.18) 60%);padding:0 .12em}
 .lede{margin:0 0 24px;color:var(--ink-dim);font-size:clamp(1rem,1.2vw,1.06rem);line-height:1.6;max-width:48ch}
-.cta{display:flex;gap:10px;align-items:stretch;flex-wrap:nowrap}
+.cta{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
 .cta-primary,.cta-secondary{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;white-space:nowrap;word-break:keep-all;border-radius:7px;padding:10px 18px;font-weight:600;font-size:.86rem;line-height:1.2;text-decoration:none;font-family:"JetBrains Mono",ui-monospace,monospace;transition:transform .15s,box-shadow .15s,background .15s,border-color .15s,color .15s;border:1px solid transparent}
 .cta-primary{background:var(--cyan);color:var(--bg);border-color:var(--cyan)}
 .cta-primary:hover{background:var(--magenta);border-color:var(--magenta);color:var(--bg);transform:translateY(-1px);box-shadow:0 8px 22px rgba(243,100,162,.25)}
 .cta-secondary{border-color:var(--line);color:var(--ink);background:transparent}
 .cta-secondary:hover{border-color:var(--cyan);color:var(--cyan);transform:translateY(-1px)}
-.home-install{display:flex;align-items:center;gap:8px;flex:1 1 23rem;min-width:22rem;max-width:34em;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:10px 10px 10px 14px;font:600 .84rem/1.35 "JetBrains Mono",ui-monospace,monospace;box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
+.home-install{display:flex;align-items:center;gap:8px;flex:0 1 auto;max-width:100%;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:10px 10px 10px 14px;font:600 .84rem/1.35 "JetBrains Mono",ui-monospace,monospace;box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
 .home-install .prompt{color:var(--cyan);user-select:none;flex:0 0 auto}
 .home-install code{flex:1;min-width:0;background:transparent;border:0;color:var(--ink);padding:0;font:inherit;white-space:pre;overflow:hidden;text-overflow:ellipsis}
 .home-install .copy{flex:0 0 auto;background:rgba(255,255,255,.05);color:var(--ink-dim);border:1px solid var(--line);border-radius:5px;padding:5px 10px;font:600 .68rem/1 "JetBrains Mono",monospace;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
 .home-install .copy:hover{border-color:var(--cyan);color:var(--cyan)}
 .home-install .copy.copied{background:var(--cyan);border-color:var(--cyan);color:var(--bg)}
 .hero-snippet{margin:0;background:var(--panel);color:var(--ink);border-radius:10px;padding:20px 22px;font:500 .84rem/1.7 "JetBrains Mono",ui-monospace,monospace;border:1px solid var(--line);box-shadow:var(--shadow);overflow:hidden;position:relative}
-.hero-snippet:before{content:"$ wiretap";position:absolute;top:8px;right:14px;font-size:.62rem;color:var(--muted);letter-spacing:.14em;text-transform:uppercase}
+.hero-snippet:before{content:"example";position:absolute;top:8px;right:14px;font-size:.62rem;color:var(--muted);letter-spacing:.14em;text-transform:uppercase}
 .hero-snippet code{background:transparent;border:0;padding:0;color:inherit;font:inherit;display:block;white-space:pre}
 .hero-snippet .prompt{color:var(--cyan)}
 .hero-snippet .comment{color:var(--muted)}
@@ -569,7 +572,6 @@ main{min-width:0;padding:30px clamp(20px,4.5vw,56px) 80px;max-width:1180px;margi
   .hero-meta{width:100%;justify-content:flex-start}
   .hero-home{grid-template-columns:1fr;gap:24px;padding-top:8px}
   .hero-home h1{font-size:clamp(1.95rem,8vw,2.5rem);max-width:none}
-  .home-install{min-width:20rem}
   .hero-snippet{font-size:.76rem;padding:16px 16px}
   .features{grid-template-columns:1fr;margin-top:22px}
   .doc{padding:20px;border-radius:8px}
