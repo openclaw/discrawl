@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restore the Guides and Commands links on discrawl.sh and keep wide tables readable on phones.
+
 ## 0.25.0 - 2026-12-21
 
 **Highlights:** Preview and prune repeated message checks on demand. A CodeQL security update fixes token redaction in CI debug artifacts.
