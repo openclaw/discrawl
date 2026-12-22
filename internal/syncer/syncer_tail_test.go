@@ -375,8 +375,7 @@ func TestTailHandlerMessageUpdateFailureUsesSyncerRefetchedMetadata(t *testing.T
 			restore := patchSyncerTailDiscordEndpoints(server.URL + "/api/v10/")
 			defer restore()
 
-			eventClient, err := discordclient.New("token")
-			require.NoError(t, err)
+			eventClient := newSyncerTailEventClient(t)
 			defer func() { _ = eventClient.Close() }()
 			// Only the timeout case needs a short handler deadline; the other
 			// cases must not race it under a loaded race-detector run.
@@ -649,8 +648,7 @@ func TestPanickedGatewayMessageReplaysExactlyWithoutTailSideEffects(t *testing.T
 	restore := patchSyncerTailDiscordEndpoints(server.URL + "/api/v10/")
 	defer restore()
 
-	eventClient, err := discordclient.New("token")
-	require.NoError(t, err)
+	eventClient := newSyncerTailEventClient(t)
 	defer func() { _ = eventClient.Close() }()
 	eventClientFailure := make(chan discordclient.TailFailure, 1)
 	handler := &panicReplayTailHandler{
@@ -2227,6 +2225,18 @@ func patchSyncerTailDiscordEndpoints(apiBase string) func() {
 		discordgo.EndpointChannelMessages = oldChannelMessages
 		discordgo.EndpointChannelMessage = oldChannelMessage
 	}
+}
+
+func newSyncerTailEventClient(t *testing.T) *discordclient.Client {
+	t.Helper()
+
+	client, err := discordclient.New("token")
+	require.NoError(t, err)
+	// A late heartbeat can otherwise reconnect after the test restores the global gateway URL.
+	session := reflect.ValueOf(client).Elem().FieldByName("session")
+	require.True(t, session.IsValid() && session.Type() == reflect.TypeFor[*discordgo.Session]())
+	(*discordgo.Session)(session.UnsafePointer()).ShouldReconnectOnError = false
+	return client
 }
 
 func setDiscordTailHandlerTimeout(t *testing.T, client *discordclient.Client, timeout time.Duration) {
