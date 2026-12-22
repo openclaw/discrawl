@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.25.1 - 2026-12-22
 
 **Highlights:** Direct message searches now stay within the requested time range and return every match when you ask for all results.
