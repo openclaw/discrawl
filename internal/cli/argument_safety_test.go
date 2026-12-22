@@ -101,7 +101,7 @@ func TestBlankQuerySelectors(t *testing.T) {
 	}
 	var out bytes.Buffer
 	require.NoError(t, Run(ctx, []string{"--config", path, "--json", "tui", "--channel", "--help"}, &out, io.Discard))
-	require.Contains(t, out.String(), "Usage of tui:")
+	require.Contains(t, out.String(), "Usage: discrawl tui")
 	require.NotContains(t, out.String(), "automatic updates work")
 	after, err := os.ReadFile(cfg.DBPath)
 	require.NoError(t, err)

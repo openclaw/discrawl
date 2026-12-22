@@ -416,7 +416,7 @@ func TestTUIHelpReturnsUsage(t *testing.T) {
 	var stderr bytes.Buffer
 
 	require.NoError(t, Run(context.Background(), []string{"tui", "--help"}, &stdout, &stderr))
-	require.Contains(t, stdout.String(), "Usage of tui:")
+	require.Contains(t, stdout.String(), "Usage: discrawl tui")
 	require.Contains(t, stdout.String(), "-limit")
 	require.Contains(t, stdout.String(), "right-click")
 	require.Contains(t, stdout.String(), "#              jump")

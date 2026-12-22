@@ -170,8 +170,7 @@ Flags:
   --stats                      Include archive coverage and watch deltas.
   --json                       Write JSON output.
 `,
-	"tui": `Usage of tui:
-  discrawl tui [--channel ID] [--author ID] [--limit N] [--include-empty] [--dm] [--guild ID|--guilds IDS] [--json]
+	"tui": `Usage: discrawl tui [--channel ID] [--author ID] [--limit N] [--include-empty] [--dm] [--guild ID|--guilds IDS] [--json]
 
 Explore the archive in an interactive terminal UI.
 ` + tui.ControlsHelp() + "\n",
