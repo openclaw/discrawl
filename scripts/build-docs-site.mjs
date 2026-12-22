@@ -589,6 +589,7 @@ main{min-width:0;padding:30px clamp(20px,4.5vw,56px) 80px;max-width:1180px;margi
   .cta-primary,.cta-secondary{flex:1 1 calc(50% - 5px);padding-inline:12px}
   .home-install{width:100%;min-width:0;flex-basis:100%}
   .home-install code{white-space:normal;overflow-wrap:anywhere}
+  .hero-snippet code{white-space:pre-wrap;overflow-wrap:anywhere}
   .doc pre{margin-left:-16px;margin-right:-16px;border-radius:0;border-left:0;border-right:0}
 }
 `;
