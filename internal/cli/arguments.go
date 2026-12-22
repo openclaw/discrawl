@@ -143,10 +143,10 @@ func helpTopic(args []string, root *flag.FlagSet, globals []*kong.Flag) ([]strin
 			requested = true
 			continue
 		}
-		if strings.HasPrefix(arg, "-") {
+		if name, prefixed := strings.CutPrefix(arg, "-"); prefixed {
 			if fs != nil && i+1 < len(args) {
 				// A separate "--" consumed by a value flag is not a delimiter.
-				f := fs.Lookup(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"))
+				f := fs.Lookup(strings.TrimPrefix(name, "-"))
 				if f != nil && !isSwitch(f) && !looksLikeFlag(args[i+1], fs, globals) {
 					i++
 				}
