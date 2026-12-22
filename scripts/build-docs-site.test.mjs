@@ -24,3 +24,25 @@ test("documentation identity is independent of the checkout name", (t) => {
   assert.ok(index.includes("Source: https://github.com/openclaw/discrawl"));
   assert.ok(!index.includes(path.basename(root)));
 });
+
+test("homepage section links open indexes covering each command and guide", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "discrawl-sections-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const docs = path.join(root, "docs");
+  fs.cpSync(new URL("../docs/", import.meta.url), docs, { recursive: true, dereference: true });
+  execFileSync(process.execPath, [builder], { cwd: root, timeout: 30_000 });
+
+  const output = path.join(root, "dist/docs-site");
+  const home = fs.readFileSync(path.join(output, "index.html"), "utf8");
+  for (const section of ["commands", "guides"]) {
+    assert.ok(home.includes(`href="${section}/"`));
+    const dir = path.join(output, section);
+    const index = fs.readFileSync(path.join(dir, "index.html"), "utf8");
+    const article = index.match(/<article[^>]*>([\s\S]*?)<\/article>/)[1];
+    for (const file of fs.readdirSync(dir)) {
+      if (file !== "index.html" && file.endsWith(".html")) {
+        assert.ok(article.includes(`href="${file}"`), `missing ${section}/${file}`);
+      }
+    }
+  }
+});

@@ -523,7 +523,7 @@ main{min-width:0;padding:30px clamp(20px,4.5vw,56px) 80px;max-width:1180px;margi
 .doc pre .copy.copied{background:var(--cyan);border-color:var(--cyan);color:var(--bg);opacity:1}
 .doc blockquote{margin:1.4em 0;padding:12px 16px;border-left:2px solid var(--magenta);background:var(--panel-2);border-radius:0 6px 6px 0;color:var(--ink-dim)}
 .doc blockquote p:last-child{margin-bottom:0}
-.doc table{width:100%;border-collapse:collapse;margin:1.2em 0;font-size:.92em}
+.doc table{width:100%;overflow-wrap:anywhere;border-collapse:collapse;margin:1.2em 0;font-size:.92em}
 .doc th,.doc td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left}
 .doc th{font-weight:600;color:var(--cyan);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.85em;text-transform:uppercase;letter-spacing:.06em}
 .doc td{color:var(--ink-dim)}
@@ -581,6 +581,8 @@ main{min-width:0;padding:30px clamp(20px,4.5vw,56px) 80px;max-width:1180px;margi
   main{padding:60px 14px 48px}
   .doc{padding:18px 16px}
   .doc-home{padding-inline:16px}
+  .doc th,.doc td{padding:8px 4px}
+  .doc tr>:first-child{min-width:5rem}
   .cta{flex-wrap:wrap}
   .cta-primary,.cta-secondary{flex:1 1 calc(50% - 5px);padding-inline:12px}
   .home-install{width:100%;min-width:0;flex-basis:100%}
