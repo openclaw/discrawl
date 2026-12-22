@@ -1,8 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.25.2 - 2026-12-22
+
+**Highlights:** Empty `--include-channels` or `--exclude-channels` values could publish channels excluded by your configuration. An empty `--ref` on `update --force` could delete local-only messages. Both operations now stop before opening the archive.
+
+Check scripts that pass these options from variables. In v0.7.1 through v0.25.1, a blank filter cleared the corresponding configured list. If a variable could have been empty, check each affected published snapshot for unexpected channels. From the root of a clean checkout of that snapshot, list guild IDs, channel IDs and names without importing or changing anything.
+
+```sh
+gzip -dc tables/channels/*.jsonl.gz | jq -r '[.guild_id, .id, .name] | @tsv'
+```
+
+If you find excluded channels, restrict repository access promptly, correct the filters and review affected branches, tags and history with the repository owner. Notify subscribers who may have copies. Republishing alone leaves earlier commits and imported messages in place.
+
+In v0.11.4 through v0.25.1, `update --force --ref ""` selected the current snapshot and removed local-only guild messages absent from it. Direct messages were preserved.
+
+Omit optional channel flags to keep configured filters. If a script requires an override, stop when the variable is blank and pass at least one channel ID. For a historical restore, require a nonblank tag or commit. Omit `--ref` only when you intend to use the current snapshot. To preserve local-only messages, use merge mode without `--force`. Blank arguments now exit with status 2.
 
 - Reject missing and blank CLI values before opening the archive. Blank channel filters could publish excluded conversations, and a blank ref on a forced update could delete local messages. Help takes precedence, and values such as `--author "- first item"` still work.
+- Show example search results in the README banner and match the site’s light and dark themes.
 
 ## 0.25.1 - 2026-12-22
 
