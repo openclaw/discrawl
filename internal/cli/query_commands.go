@@ -15,7 +15,6 @@ import (
 
 func (r *runtime) runSearch(args []string) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	mode := fs.String("mode", "", "")
 	channel := fs.String("channel", "", "")
 	author := fs.String("author", "", "")
@@ -24,11 +23,8 @@ func (r *runtime) runSearch(args []string) error {
 	dm := fs.Bool("dm", false, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
-	if err := fs.Parse(permuteQueryFlags(fs, args)); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 1 {
-		return usageErr(errors.New("search requires a query"))
 	}
 	if *limit < 0 {
 		return usageErr(errors.New("--limit must be >= 0"))
@@ -116,8 +112,7 @@ func permuteQueryFlags(fs *flag.FlagSet, args []string) []string {
 			continue
 		}
 		flags = append(flags, arg)
-		boolean, ok := f.Value.(interface{ IsBoolFlag() bool })
-		if !assigned && (!ok || !boolean.IsBoolFlag()) && i+1 < len(args) {
+		if !assigned && !isSwitch(f) && i+1 < len(args) {
 			i++
 			flags = append(flags, args[i])
 		}
@@ -208,14 +203,10 @@ func hybridSemanticUnavailable(err error) bool {
 
 func (r *runtime) runSQL(args []string) error {
 	fs := flag.NewFlagSet("sql", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	unsafe := fs.Bool("unsafe", false, "")
-	confirm := fs.Bool("confirm", false, "")
-	if err := fs.Parse(args); err != nil {
+	fs.Bool("confirm", false, "")
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if *confirm && !*unsafe {
-		return usageErr(errors.New("--confirm requires --unsafe"))
 	}
 
 	var query string
@@ -241,10 +232,6 @@ func (r *runtime) runSQL(args []string) error {
 		}
 		return printRows(r.stdout, cols, rows)
 	}
-	if !*confirm {
-		return usageErr(errors.New("--unsafe requires --confirm"))
-	}
-
 	if store.IsReadOnlySQL(query) {
 		cols, rows, err := r.store.Query(r.ctx, query)
 		if err != nil {
@@ -292,10 +279,7 @@ func (r *runtime) runMembers(args []string) error {
 	case "show":
 		return r.runMembersShow(args[1:])
 	case "search":
-		if len(args) < 2 {
-			return usageErr(errors.New("members search requires a query"))
-		}
-		rows, err := r.store.Members(r.ctx, "", strings.Join(args[1:], " "), 100)
+		rows, err := r.store.Members(r.ctx, "", strings.Join(positionalArgs(args[1:]), " "), 100)
 		if err != nil {
 			return err
 		}
@@ -307,15 +291,11 @@ func (r *runtime) runMembers(args []string) error {
 
 func (r *runtime) runMembersShow(args []string) error {
 	fs := flag.NewFlagSet("members show", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	messageLimit := fs.Int("messages", 20, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
 	}
-	if fs.NArg() < 1 {
-		return usageErr(errors.New("members show requires a user id or query"))
-	}
-	query := strings.Join(fs.Args(), " ")
+	query := strings.Join(parsedPositionals(fs, args), " ")
 
 	rows, err := r.store.MemberByID(r.ctx, query)
 	if err != nil {
@@ -368,9 +348,7 @@ func (r *runtime) runChannels(args []string) error {
 		}
 		return r.print(rows)
 	case "show":
-		if len(args) < 2 {
-			return usageErr(errors.New("channels show requires a channel id"))
-		}
+		id := positionalArgs(args[1:])[0]
 		rows, err := r.store.Channels(r.ctx, "")
 		if err != nil {
 			return err
@@ -380,7 +358,7 @@ func (r *runtime) runChannels(args []string) error {
 		}
 		filtered := make([]store.ChannelRow, 0, 1)
 		for _, row := range rows {
-			if row.ID == args[1] {
+			if row.ID == id {
 				filtered = append(filtered, row)
 			}
 		}

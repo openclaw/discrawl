@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/openclaw/crawlkit/tui"
 	"github.com/openclaw/discrawl/internal/discorddesktop"
 	"github.com/openclaw/discrawl/internal/headlinemetrics"
 	"github.com/openclaw/discrawl/internal/media"
@@ -172,7 +173,7 @@ Flags:
 	"tui": `Usage: discrawl tui [--channel ID] [--author ID] [--limit N] [--include-empty] [--dm] [--guild ID|--guilds IDS] [--json]
 
 Explore the archive in an interactive terminal UI.
-`,
+` + tui.ControlsHelp() + "\n",
 	"digest": `Usage: discrawl digest [--since DURATION] [--guild ID] [--channel ID_OR_NAME] [--top-n N]
 
 Summarize recent archive activity.

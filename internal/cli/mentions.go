@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"flag"
-	"io"
 	"strings"
 
 	"github.com/openclaw/discrawl/internal/store"
@@ -11,7 +10,6 @@ import (
 
 func (r *runtime) runMentions(args []string) error {
 	fs := flag.NewFlagSet("mentions", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	channel := fs.String("channel", "", "")
 	author := fs.String("author", "", "")
 	target := fs.String("target", "", "")
@@ -22,11 +20,8 @@ func (r *runtime) runMentions(args []string) error {
 	limit := fs.Int("limit", defaultMessageLimit, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("mentions takes flags only"))
 	}
 	if *days < 0 {
 		return usageErr(errors.New("--days must be >= 0"))

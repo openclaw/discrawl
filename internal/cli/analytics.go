@@ -42,14 +42,10 @@ func printAnalyticsUsage(w io.Writer) {
 
 func (r *runtime) runAnalyticsQuiet(args []string) error {
 	fs := flag.NewFlagSet("analytics quiet", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	since := fs.String("since", "30d", "")
 	guild := fs.String("guild", "", "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("analytics quiet takes no positional arguments"))
 	}
 
 	lookback, err := parseLookback(*since)
@@ -73,15 +69,11 @@ func (r *runtime) runAnalyticsQuiet(args []string) error {
 
 func (r *runtime) runAnalyticsTrends(args []string) error {
 	fs := flag.NewFlagSet("analytics trends", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	weeks := fs.Int("weeks", 8, "")
 	guild := fs.String("guild", "", "")
 	channel := fs.String("channel", "", "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("analytics trends takes no positional arguments"))
 	}
 	if *weeks < 0 {
 		return usageErr(errors.New("--weeks must be zero or greater"))

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -15,7 +14,6 @@ const defaultDMLast = 50
 
 func (r *runtime) runDirectMessages(args []string) error {
 	fs := flag.NewFlagSet("dms", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	with := fs.String("with", "", "")
 	search := fs.String("search", "", "")
 	hours := fs.Int("hours", 0, "")
@@ -27,11 +25,8 @@ func (r *runtime) runDirectMessages(args []string) error {
 	all := fs.Bool("all", false, "")
 	list := fs.Bool("list", false, "")
 	includeEmpty := fs.Bool("include-empty", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("dms takes flags only"))
 	}
 	if err := validateMessageBounds(*hours, *days, *since, *limit, *last); err != nil {
 		return err

@@ -416,7 +416,7 @@ func TestTUIHelpReturnsUsage(t *testing.T) {
 	var stderr bytes.Buffer
 
 	require.NoError(t, Run(context.Background(), []string{"tui", "--help"}, &stdout, &stderr))
-	require.Contains(t, stdout.String(), "Usage of tui:")
+	require.Contains(t, stdout.String(), "Usage: discrawl tui")
 	require.Contains(t, stdout.String(), "-limit")
 	require.Contains(t, stdout.String(), "right-click")
 	require.Contains(t, stdout.String(), "#              jump")
@@ -1535,8 +1535,8 @@ func TestCloudModeRejectsLocalCommandsBeforeArchiveAccess(t *testing.T) {
 		{"embed"},
 		{"sql", "SELECT 1"},
 		{"sql", "--unsafe", "--confirm", "SELECT 1"},
-		{"members"},
-		{"channels"},
+		{"members", "list"},
+		{"channels", "list"},
 		{"coverage"},
 		{"failures"},
 		{"report"},
@@ -3881,7 +3881,7 @@ func TestRuntimeInitSyncTailAndDoctor(t *testing.T) {
 	require.NoError(t, config.Write(cfgPath, cfg))
 
 	rt = newRuntime()
-	require.NoError(t, rt.withServices(true, func() error { return rt.runSync([]string{"--guilds", "g2"}) }))
+	require.NoError(t, rt.dispatch([]string{"sync", "--guilds", "g2"}))
 	require.Equal(t, []string{"g2"}, fakeSync.lastSync.GuildIDs)
 	require.True(t, fakeSync.lastSync.LatestOnly)
 	require.True(t, fakeSync.lastSync.SkipMembers)
@@ -3892,16 +3892,14 @@ func TestRuntimeInitSyncTailAndDoctor(t *testing.T) {
 	require.Equal(t, 45*time.Minute, fakeSync.repairOffset)
 
 	rt = newRuntime()
-	require.NoError(t, rt.withServices(true, func() error { return rt.runSync([]string{"--guilds", "g2", "--with-members"}) }))
+	require.NoError(t, rt.dispatch([]string{"sync", "--guilds", "g2", "--with-members"}))
 	require.Equal(t, []string{"g2"}, fakeSync.lastSync.GuildIDs)
 	require.True(t, fakeSync.lastSync.LatestOnly)
 	require.False(t, fakeSync.lastSync.SkipMembers)
 	require.True(t, fakeSync.lastSync.RequireMembers)
 
 	rt = newRuntime()
-	require.NoError(t, rt.withServices(true, func() error {
-		return rt.runSync([]string{"--source", "discord", "--channels", "root", "--include-stored-threads"})
-	}))
+	require.NoError(t, rt.dispatch([]string{"sync", "--source", "discord", "--channels", "root", "--include-stored-threads"}))
 	require.True(t, fakeSync.lastSync.IncludeStoredThreads)
 	require.Equal(t, []string{"root"}, fakeSync.lastSync.ChannelIDs)
 	for _, args := range [][]string{
@@ -3916,13 +3914,13 @@ func TestRuntimeInitSyncTailAndDoctor(t *testing.T) {
 	}
 
 	rt = newRuntime()
-	require.NoError(t, rt.withServices(true, func() error { return rt.runSync([]string{"--all"}) }))
+	require.NoError(t, rt.dispatch([]string{"sync", "--all"}))
 	require.Nil(t, fakeSync.lastSync.GuildIDs)
 	require.True(t, fakeSync.lastSync.LatestOnly)
 	require.True(t, fakeSync.lastSync.SkipMembers)
 
 	rt = newRuntime()
-	require.NoError(t, rt.withServices(true, func() error { return rt.runSync([]string{"--guilds", "g2", "--all-channels"}) }))
+	require.NoError(t, rt.dispatch([]string{"sync", "--guilds", "g2", "--all-channels"}))
 	require.Equal(t, []string{"g2"}, fakeSync.lastSync.GuildIDs)
 	require.False(t, fakeSync.lastSync.LatestOnly)
 	require.False(t, fakeSync.lastSync.SkipMembers)
@@ -4491,16 +4489,23 @@ func TestHelpers(t *testing.T) {
 
 	require.Equal(t, []string{"a", "b"}, csvList("a,b,a"))
 	require.Equal(t, "x", (&cliError{code: 2, err: assertErr("x")}).Error())
-	mode, err := syncShareUpdateMode([]string{"--all"})
+	modeFor := func(args ...string) (shareUpdateMode, error) {
+		fs, err := parseCommand(append([]string{"sync"}, args...))
+		if err != nil {
+			return "", err
+		}
+		return shareUpdateMode(fs.Lookup("update").Value.String()), nil
+	}
+	mode, err := modeFor("--all")
 	require.NoError(t, err)
 	require.Equal(t, shareUpdateNever, mode)
-	mode, err = syncShareUpdateMode([]string{"--update=auto"})
+	mode, err = modeFor("--update=auto")
 	require.NoError(t, err)
 	require.Equal(t, shareUpdateAuto, mode)
-	mode, err = syncShareUpdateMode([]string{"--update", "force"})
+	mode, err = modeFor("--update", "force")
 	require.NoError(t, err)
 	require.Equal(t, shareUpdateForce, mode)
-	_, err = syncShareUpdateMode([]string{"--update"})
+	_, err = modeFor("--update")
 	require.Error(t, err)
 	require.Equal(t, 2, ExitCode(usageErr(assertErr("x"))))
 	require.Equal(t, 4, ExitCode(authErr(assertErr("x"))))
@@ -4510,18 +4515,6 @@ func TestHelpers(t *testing.T) {
 	require.True(t, hybridSemanticUnavailable(store.ErrNoCompatibleEmbeddings))
 	require.True(t, hybridSemanticUnavailable(assertErr("semantic query embedding missing")))
 	require.False(t, hybridSemanticUnavailable(assertErr("other")))
-	topic, ok := earlyCommandHelpTopic([]string{"wiretap", "--help"})
-	require.True(t, ok)
-	require.Equal(t, []string{"wiretap"}, topic)
-	topic, ok = earlyCommandHelpTopic([]string{"sync", "--help"})
-	require.True(t, ok)
-	require.Equal(t, []string{"sync"}, topic)
-	topic, ok = earlyCommandHelpTopic([]string{"remote", "login", "--help"})
-	require.True(t, ok)
-	require.Equal(t, []string{"remote", "login"}, topic)
-	topic, ok = earlyCommandHelpTopic([]string{"remote", "login", "--endpoint", "https://example.invalid", "--help"})
-	require.True(t, ok)
-	require.Equal(t, []string{"remote", "login"}, topic)
 	opts, err := shareOptionsFromFlags("~/share", "git@example.com:org/archive.git", "")
 	require.NoError(t, err)
 	require.Equal(t, "git@example.com:org/archive.git", opts.Remote)
@@ -4976,8 +4969,8 @@ func TestCommandUsageErrors(t *testing.T) {
 	require.Equal(t, 2, ExitCode(rt.runMessages([]string{"--days", "-1"})))
 	require.Equal(t, 2, ExitCode(rt.runMessages([]string{"--days", "1", "--since", "2026-03-01T00:00:00Z"})))
 	require.Equal(t, 2, ExitCode(rt.runSync([]string{"--all", "--guild", "g1"})))
-	require.Equal(t, 2, ExitCode(rt.runSync([]string{"--update", "bogus"})))
-	require.Equal(t, 2, ExitCode(rt.runSync([]string{"--update=force", "--no-update"})))
+	require.Equal(t, 2, ExitCode(rt.dispatch([]string{"sync", "--update", "bogus"})))
+	require.Equal(t, 2, ExitCode(rt.dispatch([]string{"sync", "--update=force", "--no-update"})))
 	require.Equal(t, 2, ExitCode(rt.runChannels(nil)))
 	require.Equal(t, 2, ExitCode(rt.runStatus([]string{"extra"})))
 	require.NoError(t, (&runtime{stdout: &bytes.Buffer{}}).runDoctor(nil))

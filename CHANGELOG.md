@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject missing and blank CLI values before opening the archive. Blank channel filters could publish excluded conversations, and a blank ref on a forced update could delete local messages. Help takes precedence, and values such as `--author "- first item"` still work.
+
 ## 0.25.1 - 2026-12-22
 
 **Highlights:** Direct message searches now stay within the requested time range and return every match when you ask for all results.

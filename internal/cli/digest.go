@@ -4,7 +4,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -14,16 +13,12 @@ import (
 
 func (r *runtime) runDigest(args []string) error {
 	fs := flag.NewFlagSet("digest", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	since := fs.String("since", "7d", "")
 	guild := fs.String("guild", "", "")
 	channel := fs.String("channel", "", "")
 	topN := fs.Int("top-n", 3, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("digest takes no positional arguments"))
 	}
 
 	lookback, err := parseLookback(*since)

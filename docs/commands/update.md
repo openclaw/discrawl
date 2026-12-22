@@ -24,7 +24,7 @@ discrawl update --force --ref backup-2026-06-19
 - `--remote <url>` - target Git remote (defaults to `[share].remote`)
 - `--branch <name>` - snapshot branch (defaults to `[share].branch`)
 - `--force` - replace the public snapshot tables and rebuild search indexes so the local database exactly matches the snapshot; local DM rows remain untouched
-- `--ref <tag-or-commit>` - import a historical snapshot without changing the share checkout; requires `--force`
+- `--ref <tag-or-commit>` - import a historical snapshot without changing the share checkout. Requires `--force` and a nonblank ref. Omit `--ref` to select the current snapshot.
 - `--no-fetch` - import the current checkout without Git fetch or pull; cannot be combined with `--ref`. The configured merge/exact mode still applies.
 - `--with-embeddings` - also import vectors that match your local `[search.embeddings]` identity
 - `--no-media` - skip restoring cached attachment media files into `cache_dir/media`

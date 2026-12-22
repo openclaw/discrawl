@@ -307,7 +307,7 @@ func TestRemoteLoginValidationAndClientErrors(t *testing.T) {
 			if tc.name == "empty github token env" {
 				t.Setenv("DISCRAWL_EMPTY_GITHUB_TOKEN", "")
 			}
-			err := r.runRemoteLogin(tc.args)
+			err := r.dispatch(append([]string{"remote", "login"}, tc.args...))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
 			}

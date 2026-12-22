@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"flag"
-	"io"
 	"strings"
 
 	"github.com/openclaw/discrawl/internal/discorddesktop"
@@ -18,14 +17,10 @@ type wiretapProgress struct {
 
 func (r *runtime) runCoverage(args []string) error {
 	fs := flag.NewFlagSet("coverage", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	guildID := fs.String("guild", "", "")
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("coverage takes flags only"))
 	}
 	if *jsonOut {
 		r.json = true

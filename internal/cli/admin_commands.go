@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -35,11 +34,10 @@ type syncRunStats struct {
 
 func (r *runtime) runInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	guildID := fs.String("guild", "", "")
 	dbPath := fs.String("db", "", "")
 	withEmbeddings := fs.Bool("with-embeddings", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
 	}
 	cfg := config.Default()
@@ -93,7 +91,6 @@ func (r *runtime) runInit(args []string) error {
 
 func (r *runtime) runSync(args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	full := fs.Bool("full", false, "")
 	all := fs.Bool("all", false, "")
 	allChannels := fs.Bool("all-channels", false, "")
@@ -109,21 +106,14 @@ func (r *runtime) runSync(args []string) error {
 	latestOnly := fs.Bool("latest-only", false, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
-	updateMode := fs.String("update", "", "")
-	noUpdate := fs.Bool("no-update", false, "")
-	if err := fs.Parse(args); err != nil {
+	updateMode := shareUpdateNever
+	fs.Var(&updateMode, "update", "")
+	fs.Bool("no-update", false, "")
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if *noUpdate && strings.TrimSpace(*updateMode) != "" && !strings.EqualFold(strings.TrimSpace(*updateMode), string(shareUpdateNever)) {
-		return usageErr(errors.New("use either --no-update or --update, not both"))
 	}
 	if *skipMembers && *withMembers {
 		return usageErr(errors.New("use either --skip-members or --with-members, not both"))
-	}
-	if strings.TrimSpace(*updateMode) != "" {
-		if _, err := parseShareUpdateMode(*updateMode); err != nil {
-			return usageErr(err)
-		}
 	}
 	sources, err := parseSyncSources(*source)
 	if err != nil {
@@ -157,7 +147,9 @@ func (r *runtime) runSync(args []string) error {
 		RequireMembers:       *withMembers,
 		LatestOnly:           syncLatestOnly(*latestOnly, defaultLatest),
 	}
-	return r.withSyncLock(func() error {
+	// A forced share update can replace local rows. Validate the full sync
+	// scope and time window before opening the writer.
+	return r.withLocalStoreUpdateLocked(updateMode, func() error {
 		return r.runSyncLocked(sources, opts, *withMedia)
 	})
 }
@@ -318,7 +310,6 @@ func parseSyncSources(raw string) (syncSources, error) {
 
 func (r *runtime) runTail(args []string) error {
 	fs := flag.NewFlagSet("tail", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	repairEvery := fs.Duration("repair-every", mustDuration(r.cfg.Sync.RepairEvery), "")
 	repairOnStart := fs.Bool("repair-on-start", false, "")
 	withEmbeddings := fs.Bool("with-embeddings", false, "")
@@ -327,11 +318,8 @@ func (r *runtime) runTail(args []string) error {
 	replayLimit := fs.Int("replay-limit", syncer.TailMessageReplayLimit, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("tail takes flags only"))
 	}
 	replayLimitSet := false
 	fs.Visit(func(current *flag.Flag) {
@@ -392,7 +380,6 @@ func (r *runtime) runTail(args []string) error {
 
 func (r *runtime) runWiretap(args []string) error {
 	fs := flag.NewFlagSet("wiretap", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	path := fs.String("path", r.cfg.Desktop.Path, "")
 	maxFileBytes := fs.Int64("max-file-bytes", r.cfg.Desktop.MaxFileBytes, "")
 	fullCache := fs.Bool("full-cache", r.cfg.Desktop.FullCache, "")
@@ -400,11 +387,8 @@ func (r *runtime) runWiretap(args []string) error {
 	watchEvery := fs.Duration("watch-every", 0, "")
 	showStats := fs.Bool("stats", false, "")
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("wiretap takes flags only"))
 	}
 	if *jsonOut {
 		r.json = true
@@ -478,13 +462,9 @@ func (r *runtime) runWiretap(args []string) error {
 
 func (r *runtime) runStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("status takes no arguments"))
 	}
 	if *jsonOut {
 		r.json = true
@@ -517,15 +497,11 @@ func (r *runtime) runStatus(args []string) error {
 
 func (r *runtime) runEmbed(args []string) error {
 	fs := flag.NewFlagSet("embed", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	limit := fs.Int("limit", store.DefaultEmbedLimit(), "")
 	batchSize := fs.Int("batch-size", r.cfg.Search.Embeddings.BatchSize, "")
 	rebuild := fs.Bool("rebuild", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("embed takes no positional arguments"))
 	}
 	if *limit <= 0 {
 		return usageErr(errors.New("--limit must be positive"))
@@ -570,13 +546,9 @@ func (r *runtime) runEmbed(args []string) error {
 
 func (r *runtime) runDoctor(args []string) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("doctor takes no arguments"))
 	}
 	if *jsonOut {
 		r.json = true

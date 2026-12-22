@@ -4,7 +4,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"runtime/debug"
 	"strings"
 
@@ -53,14 +52,10 @@ func (r *runtime) maybeNotifyRelease(args []string) {
 
 func (r *runtime) runCheckUpdate(args []string) error {
 	fs := flag.NewFlagSet("check-update", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	jsonOut := fs.Bool("json", false, "")
 	force := fs.Bool("force", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("check-update takes flags only"))
 	}
 	if *jsonOut {
 		r.json = true

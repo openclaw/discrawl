@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	goruntime "runtime"
@@ -26,29 +25,16 @@ type remoteArchiveClient interface {
 
 func (r *runtime) runSubscribeCloud(args []string) error {
 	fs := flag.NewFlagSet("subscribe-cloud", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	endpoint := fs.String("endpoint", "", "")
 	archive := fs.String("archive", "", "")
 	dbPath := fs.String("db", "", "")
 	tokenEnv := fs.String("token-env", config.DefaultRemoteTokenEnv, "")
 	staleAfter := fs.String("stale-after", "", "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
 	}
-	if fs.NArg() > 1 {
-		return usageErr(errors.New("subscribe-cloud accepts at most one endpoint"))
-	}
 	if fs.NArg() == 1 {
-		if *endpoint != "" {
-			return usageErr(errors.New("use either --endpoint or a positional endpoint"))
-		}
 		*endpoint = fs.Arg(0)
-	}
-	if strings.TrimSpace(*endpoint) == "" {
-		return usageErr(errors.New("subscribe-cloud requires --endpoint"))
-	}
-	if strings.TrimSpace(*archive) == "" {
-		return usageErr(errors.New("subscribe-cloud requires --archive"))
 	}
 	cfg, err := r.loadConfigOrDefault()
 	if err != nil {
@@ -77,7 +63,7 @@ func (r *runtime) runSubscribeCloud(args []string) error {
 }
 
 func (r *runtime) runRemote(args []string) error {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+	if len(args) == 0 {
 		return printCommandUsage(r.stdout, []string{"remote"})
 	}
 	switch args[0] {
@@ -108,26 +94,19 @@ func (r *runtime) runRemote(args []string) error {
 
 func (r *runtime) runRemoteLogin(args []string) error {
 	fs := flag.NewFlagSet("remote login", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	endpoint := fs.String("endpoint", "", "")
 	githubTokenEnv := fs.String("github-token-env", "", "")
 	noBrowser := fs.Bool("no-browser", false, "")
 	timeoutRaw := fs.String("timeout", "5m", "")
 	pollRaw := fs.String("poll-interval", "2s", "")
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
 	}
 	if *jsonOut {
 		r.json = true
 	}
-	if fs.NArg() > 1 {
-		return usageErr(errors.New("remote login accepts at most one endpoint"))
-	}
 	if fs.NArg() == 1 {
-		if *endpoint != "" {
-			return usageErr(errors.New("use either --endpoint or a positional endpoint"))
-		}
 		*endpoint = fs.Arg(0)
 	}
 	timeout, err := time.ParseDuration(*timeoutRaw)

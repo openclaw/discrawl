@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,53 +24,18 @@ func boolShareUpdateMode(enabled bool) shareUpdateMode {
 	return shareUpdateNever
 }
 
-func parseShareUpdateMode(raw string) (shareUpdateMode, error) {
-	switch shareUpdateMode(strings.ToLower(strings.TrimSpace(raw))) {
-	case "", shareUpdateAuto:
-		return shareUpdateAuto, nil
-	case shareUpdateNever:
-		return shareUpdateNever, nil
-	case shareUpdateForce:
-		return shareUpdateForce, nil
-	default:
-		return "", fmt.Errorf("invalid --update %q; use auto, never, or force", raw)
-	}
-}
+func (m shareUpdateMode) String() string { return string(m) }
 
-func syncShareUpdateMode(args []string) (shareUpdateMode, error) {
-	mode := shareUpdateNever
-	sawNoUpdate := false
-	sawUpdate := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--no-update":
-			sawNoUpdate = true
-			mode = shareUpdateNever
-		case arg == "--update":
-			if i+1 >= len(args) {
-				return "", errors.New("--update requires auto, never, or force")
-			}
-			parsed, err := parseShareUpdateMode(args[i+1])
-			if err != nil {
-				return "", err
-			}
-			sawUpdate = true
-			mode = parsed
-			i++
-		case strings.HasPrefix(arg, "--update="):
-			parsed, err := parseShareUpdateMode(strings.TrimPrefix(arg, "--update="))
-			if err != nil {
-				return "", err
-			}
-			sawUpdate = true
-			mode = parsed
-		}
+// Validate each occurrence, even if a wrapper appends another --update.
+func (m *shareUpdateMode) Set(raw string) error {
+	mode := shareUpdateMode(strings.ToLower(strings.TrimSpace(raw)))
+	switch mode {
+	case shareUpdateNever, shareUpdateAuto, shareUpdateForce:
+		*m = mode
+		return nil
+	default:
+		return fmt.Errorf("invalid --update %q; use auto, never, or force", raw)
 	}
-	if sawNoUpdate && sawUpdate && mode != shareUpdateNever {
-		return "", errors.New("use either --no-update or --update, not both")
-	}
-	return mode, nil
 }
 
 func (r *runtime) shareProgress(progress share.ImportProgress) {

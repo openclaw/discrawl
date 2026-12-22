@@ -9,6 +9,11 @@ By default, `sync` runs both live/local sources and does **not** import the Git 
 
 Use [`update`](update.html) when you want to pull/import the shared Git snapshot. Routine imports upsert changed shards without deleting local cache rows. If you intentionally want a sync run to import the snapshot before live deltas, pass `--update=auto` for the configured stale update mode (merge by default) or `--update=force` for an exact replacement. `--no-update` is accepted as an explicit no-op alias for the default.
 
+Discrawl checks each update mode and the requested sync scope before importing.
+The single-dash spelling `-update=force` now has the same effect as
+`--update=force`. Both can remove local rows that are absent from the snapshot.
+Omit the flag to skip the import.
+
 Run one explicit `--full` pass when you want a complete historical guild archive. Use plain `sync` afterward for frequent latest-message and desktop-cache refreshes.
 
 ## Usage

@@ -56,7 +56,10 @@ Filter rules:
 - combined filters intersect: `--public-only --include-channels A,B` exports
   only included channels that are also public
 
-The same defaults can be set in `[share.filter]`:
+Set defaults in `[share.filter]`. Omit a channel flag to keep its configured
+list. Each explicit `--include-channels` or `--exclude-channels` override must
+contain at least one ID. A blank override stops publication before any files
+are written.
 
 ```toml
 [share.filter]

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +16,6 @@ import (
 
 func (r *runtime) runPublish(args []string) error {
 	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	repoPath := fs.String("repo", r.cfg.Share.RepoPath, "")
 	remote := fs.String("remote", r.cfg.Share.Remote, "")
 	branch := fs.String("branch", r.cfg.Share.Branch, "")
@@ -33,11 +31,8 @@ func (r *runtime) runPublish(args []string) error {
 	publicOnly := fs.Bool("public-only", r.cfg.Share.Filter.PublicOnly, "")
 	includeChannels := fs.String("include-channels", strings.Join(r.cfg.Share.Filter.IncludeChannelIDs, ","), "")
 	excludeChannels := fs.String("exclude-channels", strings.Join(r.cfg.Share.Filter.ExcludeChannelIDs, ","), "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("publish takes no positional arguments"))
 	}
 	producer, err := share.PublicationProducerFromEnv(os.LookupEnv)
 	if err != nil {
@@ -194,7 +189,6 @@ func removeGeneratedReadmeForFilteredPublish(repoPath string) (bool, error) {
 
 func (r *runtime) runSubscribe(args []string) error {
 	fs := flag.NewFlagSet("subscribe", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	repoPath := fs.String("repo", "", "")
 	branch := fs.String("branch", "main", "")
 	staleAfter := fs.String("stale-after", "15m", "")
@@ -204,11 +198,8 @@ func (r *runtime) runSubscribe(args []string) error {
 	force := fs.Bool("force", false, "")
 	withEmbeddings := fs.Bool("with-embeddings", false, "")
 	noMedia := fs.Bool("no-media", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 1 {
-		return usageErr(errors.New("subscribe requires one remote"))
 	}
 	remote := fs.Arg(0)
 	cfg, err := r.loadConfigOrDefault()
@@ -296,7 +287,6 @@ func (r *runtime) runSubscribe(args []string) error {
 
 func (r *runtime) runUpdate(args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	repoPath := fs.String("repo", r.cfg.Share.RepoPath, "")
 	remote := fs.String("remote", r.cfg.Share.Remote, "")
 	branch := fs.String("branch", r.cfg.Share.Branch, "")
@@ -305,11 +295,8 @@ func (r *runtime) runUpdate(args []string) error {
 	force := fs.Bool("force", false, "")
 	withEmbeddings := fs.Bool("with-embeddings", false, "")
 	noMedia := fs.Bool("no-media", !r.cfg.ShareMediaEnabled(), "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("update takes no positional arguments"))
 	}
 	if strings.TrimSpace(*ref) != "" && !*force {
 		return usageErr(errors.New("update --ref requires --force because historical imports replace local cache rows"))

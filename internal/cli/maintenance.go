@@ -23,7 +23,8 @@ Both preview counts in JSON unless --apply is given. Use an absolute path to
 an existing archive. No configuration, credentials or collection are needed.
 `
 
-func runMaintenance(ctx context.Context, args []string, stdout io.Writer) error {
+func (r *runtime) runMaintenance(args []string) error {
+	ctx, stdout := r.ctx, r.stdout
 	if len(args) == 0 {
 		_, err := io.WriteString(stdout, maintenanceUsage)
 		return err
@@ -32,14 +33,13 @@ func runMaintenance(ctx context.Context, args []string, stdout io.Writer) error 
 		return usageErr(errors.New("maintenance requires compact-feed or prune-receipts"))
 	}
 	fs := flag.NewFlagSet("maintenance "+args[0], flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	path := fs.String("db", "", "")
 	apply := fs.Bool("apply", false, "")
 	timeout := fs.Duration("timeout", 5*time.Minute, "")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := r.parseFlags(fs, args[1:]); err != nil {
 		return usageErr(err)
 	}
-	if fs.NArg() != 0 || !filepath.IsAbs(*path) || *timeout <= 0 {
+	if !filepath.IsAbs(*path) || *timeout <= 0 {
 		return usageErr(errors.New("maintenance requires an absolute --db path and positive timeout"))
 	}
 	info, err := os.Stat(*path)

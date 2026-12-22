@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"time"
 
@@ -15,13 +13,9 @@ import (
 
 func (r *runtime) runMetadata(args []string) error {
 	fs := flag.NewFlagSet("metadata", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil {
+	if err := r.parseFlags(fs, args); err != nil {
 		return usageErr(err)
-	}
-	if fs.NArg() != 0 {
-		return usageErr(errors.New("metadata takes flags only"))
 	}
 	if *jsonOut {
 		r.json = true
