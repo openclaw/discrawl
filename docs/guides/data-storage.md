@@ -98,7 +98,8 @@ older binary can still open the archive. None is exported to Git snapshots.
 `entity_checks` is a latest-state convenience overlay, not the only check log.
 `entity_check_history(check_id, table_name, row_key, check_kind, checked_at,
 succeeded_at, outcome)` appends every accepted check, with a monotonic integer
-`check_id`. It has no deletion or retention policy.
+`check_id`. Only explicit [receipt pruning](../commands/maintenance.html#prune-repeated-message-checks)
+can remove intermediate unchanged message checks. All raw observations remain.
 
 Before canonicalization, `entity_observations(observation_id, table_name,
 row_key, observed_at, evidence_hash)` binds each observation to an immutable
@@ -113,7 +114,7 @@ claim to recover network bytes already discarded by an upstream SDK.
 
 Unknown fields remain meaningful content, including unknown null/empty values.
 Only the documented known transport equivalences normalize comparison. Historical
-rows are not rewritten or compacted, and legacy raw data is retained before its
+observation and evidence rows are not rewritten or compacted, and legacy raw data is retained before its
 first canonical replacement. A new consumer must join evidence through its
 owner key and apply the owner's privacy restrictions, never expose an unscoped
 blob hash. Evidence and check rows are not content versions.

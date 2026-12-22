@@ -15,11 +15,12 @@ import (
 
 const maintenanceUsage = `Usage:
   discrawl maintenance compact-feed --db PATH [--apply] [--timeout 5m]
+  discrawl maintenance prune-receipts --db PATH [--apply] [--timeout 5m]
 
-Preview the number of change-feed entries eligible for compaction. --apply
-compacts the feed using its fixed seven-day retention window. PATH must name
-an existing local archive. No credentials, configuration, collection or updates
-are loaded. Receipt and evidence rows are retained. Output is always JSON.
+compact-feed uses the fixed seven-day change-feed window and keeps receipts.
+prune-receipts removes only intermediate unchanged message checks.
+Both preview counts in JSON unless --apply is given. Use an absolute path to
+an existing archive. No configuration, credentials or collection are needed.
 `
 
 func runMaintenance(ctx context.Context, args []string, stdout io.Writer) error {
@@ -27,10 +28,10 @@ func runMaintenance(ctx context.Context, args []string, stdout io.Writer) error 
 		_, err := io.WriteString(stdout, maintenanceUsage)
 		return err
 	}
-	if args[0] != "compact-feed" {
-		return usageErr(errors.New("maintenance requires compact-feed"))
+	if args[0] != "compact-feed" && args[0] != "prune-receipts" {
+		return usageErr(errors.New("maintenance requires compact-feed or prune-receipts"))
 	}
-	fs := flag.NewFlagSet("maintenance compact-feed", flag.ContinueOnError)
+	fs := flag.NewFlagSet("maintenance "+args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	path := fs.String("db", "", "")
 	apply := fs.Bool("apply", false, "")
@@ -47,6 +48,14 @@ func runMaintenance(ctx context.Context, args []string, stdout io.Writer) error 
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
+	if args[0] == "prune-receipts" {
+		count, err := store.PruneReceipts(ctx, *path, *apply)
+		result := struct {
+			DryRun   bool  `json:"dry_run"`
+			Receipts int64 `json:"receipts"`
+		}{!*apply, count}
+		return errors.Join(err, json.NewEncoder(stdout).Encode(result))
+	}
 	var st *store.Store
 	if *apply {
 		st, err = store.Open(ctx, *path)

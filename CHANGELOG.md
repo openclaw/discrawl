@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preview and explicitly prune repeat unchanged message checks in resumable batches while retaining changes, first and latest checks, and raw observations. Thanks @Azd325.
+
 - Use CodeQL Action 4.39.7 for the upstream fix to token redaction in debug artifacts.
 
 ## 0.24.0 - 2026-12-21
