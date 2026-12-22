@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use CodeQL Action 4.39.7 for the upstream fix to token redaction in debug artifacts.
+
 ## 0.24.0 - 2026-12-21
 
 **Highlights:** Recover missing Discord threads from the Desktop cache, correct misclassified DMs, and fix HTTP and JSON security vulnerabilities.
