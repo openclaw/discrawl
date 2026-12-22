@@ -9,6 +9,7 @@ discrawl channels list
 discrawl channels show 123456789012345678
 discrawl channels resolve help --json
 discrawl channels resolve help --guild 123456789012345678 --json
+discrawl channels resolve --json -- --announcements
 ```
 
 ## Subcommands
@@ -24,6 +25,7 @@ discrawl channels resolve help --guild 123456789012345678 --json
 - resolution prefers an exact id, then an exact case-insensitive name, then a unique partial name
 - ambiguous names fail and report every candidate guild/channel id; retry with the numeric id
 - numeric channel ids are the safest stable input for repeated scripts and agent workflows
+- for names starting with a dash, put all options before `--` and the channel name after it
 
 ## See also
 

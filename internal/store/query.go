@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -287,40 +288,55 @@ func (s *Store) SearchMessages(ctx context.Context, opts SearchOptions) ([]Searc
 	if len(s.lexicalTokenizers) > 0 {
 		return s.searchMessagesMultilingual(ctx, opts)
 	}
-	args := []any{normalizeFTSQuery(opts.Query)}
-	clauses := []string{"message_fts match ?"}
-	if len(opts.GuildIDs) > 0 {
-		clauses = append(clauses, "message_fts.guild_id in ("+placeholders(len(opts.GuildIDs))+")")
-		for _, guildID := range opts.GuildIDs {
-			args = append(args, guildID)
+	return s.searchFTSMatches(ctx, opts)
+}
+
+func (opts SearchOptions) chronological() bool {
+	return opts.Last > 0 || opts.All
+}
+
+func (opts SearchOptions) resultLimit() int {
+	if opts.All {
+		return -1
+	}
+	if opts.Last > 0 {
+		return opts.Last
+	}
+	return opts.Limit
+}
+
+func (s *Store) searchFTSMatches(ctx context.Context, opts SearchOptions) ([]SearchResult, error) {
+	var matches []string
+	var args []any
+	addIndex := func(table, query string) {
+		clauses, values := ftsFilters(table, query, opts)
+		matches = append(matches, `select `+table+`.rowid as rowid, `+table+`.message_id,
+			coalesce(author_name, '') as author_name, coalesce(channel_name, '') as channel_name
+			from `+table+`
+			join messages m on m.id = `+table+`.message_id
+			where m.deleted_at is null and `+strings.Join(clauses, " and "))
+		args = append(args, values...)
+	}
+	addIndex("message_fts", normalizeFTSQuery(opts.Query))
+	order := "order by recent_matches.rowid desc"
+	if opts.chronological() {
+		// Combine indexes before slicing so ranking caps cannot hide older hits.
+		for _, language := range s.lexicalLanguages() {
+			query, err := lexicalQuery(ctx, s.lexicalTokenizers[language], opts.Query)
+			if err != nil {
+				return nil, fmt.Errorf("tokenize %s query: %w", language, err)
+			}
+			if query != "" {
+				addIndex(lexicalFTSTable(language), query)
+			}
 		}
+		order = "group by m.id order by m.created_at desc, m.id desc"
+	} else {
+		matches[0] += " order by message_fts.rowid desc limit ?"
+		args = append(args, searchCandidateLimit(opts.Limit))
 	}
-	if strings.TrimSpace(opts.Channel) != "" {
-		clause, values := channelFilter(opts.Channel, "message_fts.channel_id", "(message_fts.channel_id = ? or message_fts.channel_name like ?)", opts.Channel, "%"+opts.Channel+"%")
-		clauses, args = append(clauses, clause), append(args, values...)
-	}
-	if strings.TrimSpace(opts.Author) != "" {
-		clauses = append(clauses, "(message_fts.author_id = ? or message_fts.author_name like ?)")
-		args = append(args, opts.Author, "%"+opts.Author+"%")
-	}
-	args = append(args, searchCandidateLimit(opts.Limit), opts.Limit)
 	query := `
-		with recent_matches as (
-			select
-				message_fts.rowid as rowid,
-				message_fts.message_id,
-				message_fts.guild_id,
-				message_fts.channel_id,
-				message_fts.author_id,
-				coalesce(author_name, '') as author_name,
-				coalesce(channel_name, '') as channel_name
-			from message_fts
-			join messages fm on fm.id = message_fts.message_id
-			where fm.deleted_at is null
-			  and ` + strings.Join(clauses, " and ") + `
-			order by message_fts.rowid desc
-			limit ?
-		)
+		with recent_matches as (` + strings.Join(matches, " union all ") + `)
 		select
 			m.id, m.guild_id, m.channel_id, coalesce(c.name, recent_matches.channel_name),
 			c.id is not null,
@@ -335,12 +351,12 @@ func (s *Store) SearchMessages(ctx context.Context, opts SearchOptions) ([]Searc
 		left join channels c on c.id = m.channel_id
 		where m.deleted_at is null
 		  and (? or trim(coalesce(m.normalized_content, '')) <> '')
-		order by recent_matches.rowid desc
+		` + order + `
 		limit ?
 	`
 	queryCtx, cancel := withQueryTimeout(ctx)
 	defer cancel()
-	rows, err := s.db.QueryContext(queryCtx, query, append(args[:len(args)-1], opts.IncludeEmpty, args[len(args)-1])...)
+	rows, err := s.db.QueryContext(queryCtx, query, append(args, opts.IncludeEmpty, opts.resultLimit())...)
 	if err != nil {
 		if !shouldSearchFallback(err) {
 			return nil, err
@@ -349,18 +365,7 @@ func (s *Store) SearchMessages(ctx context.Context, opts SearchOptions) ([]Searc
 		defer fallbackCancel()
 		return s.searchFallback(fallbackCtx, opts)
 	}
-	defer func() { _ = rows.Close() }()
-	var out []SearchResult
-	for rows.Next() {
-		var row SearchResult
-		var created string
-		if err := rows.Scan(&row.MessageID, &row.GuildID, &row.ChannelID, &row.ChannelName, &row.ChannelMetadataPresent, &row.AuthorID, &row.AuthorName, &row.Content, &created); err != nil {
-			return nil, err
-		}
-		row.CreatedAt = parseTime(created)
-		out = append(out, row)
-	}
-	return out, rows.Err()
+	return scanSearchResults(rows, opts.chronological())
 }
 
 func shouldSearchFallback(err error) bool {
@@ -788,6 +793,7 @@ func (s *Store) CheckMessageFTS(ctx context.Context) error {
 func (s *Store) searchFallback(ctx context.Context, opts SearchOptions) ([]SearchResult, error) {
 	args := []any{"%" + opts.Query + "%"}
 	clauses := []string{"m.deleted_at is null", "m.normalized_content like ?"}
+	clauses, args = appendMessageWindow(clauses, args, opts.Since, opts.Before)
 	if len(opts.GuildIDs) > 0 {
 		clauses = append(clauses, "m.guild_id in ("+placeholders(len(opts.GuildIDs))+")")
 		for _, guildID := range opts.GuildIDs {
@@ -806,7 +812,11 @@ func (s *Store) searchFallback(ctx context.Context, opts SearchOptions) ([]Searc
 	if !opts.IncludeEmpty {
 		clauses = append(clauses, "trim(coalesce(m.normalized_content, '')) <> ''")
 	}
-	args = append(args, opts.Limit)
+	args = append(args, opts.resultLimit())
+	order := "m.created_at desc"
+	if opts.chronological() {
+		order += ", m.id desc"
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		select
 			m.id,
@@ -824,12 +834,16 @@ func (s *Store) searchFallback(ctx context.Context, opts SearchOptions) ([]Searc
 		from messages m
 		left join channels c on c.id = m.channel_id
 		where `+strings.Join(clauses, " and ")+`
-		order by m.created_at desc
+		order by `+order+`
 		limit ?
 	`, args...)
 	if err != nil {
 		return nil, err
 	}
+	return scanSearchResults(rows, opts.chronological())
+}
+
+func scanSearchResults(rows *sql.Rows, chronological bool) ([]SearchResult, error) {
 	defer func() { _ = rows.Close() }()
 	var out []SearchResult
 	for rows.Next() {
@@ -840,6 +854,9 @@ func (s *Store) searchFallback(ctx context.Context, opts SearchOptions) ([]Searc
 		}
 		row.CreatedAt = parseTime(created)
 		out = append(out, row)
+	}
+	if chronological {
+		slices.Reverse(out)
 	}
 	return out, rows.Err()
 }

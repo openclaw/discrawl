@@ -17,7 +17,7 @@ func (r *runtime) runChannelsResolve(args []string) error {
 	guild := fs.String("guild", "", "")
 	guilds := fs.String("guilds", "", "")
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(permuteChannelResolveFlags(args)); err != nil {
+	if err := fs.Parse(permuteQueryFlags(fs, args)); err != nil {
 		return usageErr(err)
 	}
 	if fs.NArg() != 1 {
@@ -32,25 +32,6 @@ func (r *runtime) runChannelsResolve(args []string) error {
 		return err
 	}
 	return resolveErr
-}
-
-func permuteChannelResolveFlags(args []string) []string {
-	flags := make([]string, 0, len(args))
-	positionals := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--json" || strings.HasPrefix(arg, "--json=") || strings.HasPrefix(arg, "--guild=") || strings.HasPrefix(arg, "--guilds=") {
-			flags = append(flags, arg)
-			continue
-		}
-		if (arg == "--guild" || arg == "--guilds") && i+1 < len(args) {
-			flags = append(flags, arg, args[i+1])
-			i++
-			continue
-		}
-		positionals = append(positionals, arg)
-	}
-	return append(flags, positionals...)
 }
 
 type channelResolutionCandidate struct {

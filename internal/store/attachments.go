@@ -98,14 +98,7 @@ func (s *Store) ListAttachments(ctx context.Context, opts AttachmentListOptions)
 		clauses = append(clauses, "coalesce(a.content_type, '') like ?")
 		args = append(args, "%"+contentType+"%")
 	}
-	if !opts.Since.IsZero() {
-		clauses = append(clauses, "m.created_at >= ?")
-		args = append(args, opts.Since.UTC().Format(timeLayout))
-	}
-	if !opts.Before.IsZero() {
-		clauses = append(clauses, "m.created_at < ?")
-		args = append(args, opts.Before.UTC().Format(timeLayout))
-	}
+	clauses, args = appendMessageWindow(clauses, args, opts.Since, opts.Before)
 	if opts.MissingOnly {
 		clauses = append(clauses, "coalesce(a.media_path, '') = ''")
 	}

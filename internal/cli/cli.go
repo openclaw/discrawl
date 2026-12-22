@@ -404,11 +404,7 @@ func (r *runtime) dispatch(rest []string) error {
 		if hasHelpFlag(rest[1:]) {
 			return printCommandUsage(r.stdout, []string{"search"})
 		}
-		if r.configuredForCloudReadOnly() {
-			return r.withConfig(func() error { return r.runSearch(rest[1:]) })
-		}
-		autoShareUpdate := !hasBoolFlag(rest[1:], "--dm")
-		return r.withLocalStoreRead(autoShareUpdate, func() error { return r.runSearch(rest[1:]) })
+		return r.runSearch(rest[1:])
 	case "lexical":
 		if len(rest) != 2 || rest[1] != "rebuild" {
 			return usageErr(errors.New("usage: discrawl lexical rebuild"))
@@ -432,14 +428,7 @@ func (r *runtime) dispatch(rest []string) error {
 		if hasHelpFlag(rest[1:]) {
 			return printCommandUsage(r.stdout, []string{"messages"})
 		}
-		if r.configuredForCloudReadOnly() {
-			return r.withConfig(func() error { return r.runMessages(rest[1:]) })
-		}
-		if boolFlagEnabled(rest[1:], "--sync") && !boolFlagEnabled(rest[1:], "--dm") {
-			return r.withMessagesSyncServices(func() error { return r.runMessages(rest[1:]) })
-		}
-		autoShareUpdate := !boolFlagEnabled(rest[1:], "--dm")
-		return r.withLocalStoreRead(autoShareUpdate, func() error { return r.runMessages(rest[1:]) })
+		return r.runMessages(rest[1:])
 	case "digest":
 		return r.withLocalStoreRead(true, func() error { return r.runDigest(rest[1:]) })
 	case "analytics":
@@ -452,11 +441,7 @@ func (r *runtime) dispatch(rest []string) error {
 		if hasHelpArg(rest[1:]) {
 			return printCommandUsage(r.stdout, []string{"attachments"})
 		}
-		autoShareUpdate := !hasBoolFlag(rest[1:], "--dm")
-		if len(rest) > 1 && rest[1] == "fetch" {
-			return r.withLocalStoreLocked(autoShareUpdate, func() error { return r.runAttachments(rest[1:]) })
-		}
-		return r.withLocalStoreRead(autoShareUpdate, func() error { return r.runAttachments(rest[1:]) })
+		return r.runAttachments(rest[1:])
 	case "embed":
 		return r.withLocalStoreLocked(true, func() error { return r.runEmbed(rest[1:]) })
 	case "sql":

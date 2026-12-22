@@ -4607,18 +4607,19 @@ func TestRuntimeHelpersAndSubcommands(t *testing.T) {
 		stderr:     &bytes.Buffer{},
 		logger:     discardLogger(),
 	}
+	rt.now = func() time.Time { return time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC) }
+	require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--hours", "6", "--last", "1"}))
+	require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--days", "7", "--all"}))
+	require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--days", "7", "--all", "--include-empty"}))
+	require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--since", "2026-03-08T00:00:00Z", "--before", "2026-03-09T00:00:00Z", "--limit", "1"}))
+	require.NoError(t, rt.runMessages([]string{"--dm", "--channel", "Alice", "--last", "1"}))
+	require.NoError(t, rt.runSearch([]string{"--include-empty", "Peter"}))
 	require.NoError(t, rt.withServices(false, func() error {
 		require.Equal(t, []string{"g1"}, rt.resolveSyncGuilds("", ""))
 		require.Nil(t, requestedGuilds("", ""))
 		require.NoError(t, rt.runMembers([]string{"show", "u1"}))
 		require.NoError(t, rt.runMembers([]string{"search", "pet"}))
 		require.NoError(t, rt.runMembers([]string{"list"}))
-		rt.now = func() time.Time { return time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC) }
-		require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--hours", "6", "--last", "1"}))
-		require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--days", "7", "--all"}))
-		require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--days", "7", "--all", "--include-empty"}))
-		require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--since", "2026-03-08T00:00:00Z", "--before", "2026-03-09T00:00:00Z", "--limit", "1"}))
-		require.NoError(t, rt.runMessages([]string{"--dm", "--channel", "Alice", "--last", "1"}))
 		require.NoError(t, rt.runDirectMessages([]string{"--list"}))
 		require.NoError(t, rt.runDirectMessages([]string{"--with", "Alice", "--search", "private", "--limit", "1"}))
 		require.NoError(t, rt.runDirectMessages([]string{"--with", "Alice", "--since", "2026-03-08T00:00:00Z", "--before", "2026-03-09T00:00:00Z", "--all"}))
@@ -4626,7 +4627,6 @@ func TestRuntimeHelpersAndSubcommands(t *testing.T) {
 		require.NoError(t, rt.runMentions([]string{"--channel", "#general", "--days", "7", "--type", "user"}))
 		require.NoError(t, rt.runDigest([]string{"--since", "12h", "--channel", "general", "--top-n", "2"}))
 		require.NoError(t, rt.runReport([]string{"--readme", filepath.Join(dir, "README.md")}))
-		require.NoError(t, rt.runSearch([]string{"--include-empty", "Peter"}))
 		require.NoError(t, rt.runChannels([]string{"show", "c1"}))
 		require.NoError(t, rt.runChannels([]string{"list"}))
 		require.NoError(t, rt.runStatus(nil))
@@ -4791,9 +4791,7 @@ func TestRunMessagesSyncTargetsResolvedChannel(t *testing.T) {
 	}
 	rt.now = func() time.Time { return time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC) }
 
-	require.NoError(t, rt.withServices(true, func() error {
-		return rt.runMessages([]string{"--channel", "#general", "--hours", "6", "--last", "1", "--sync"})
-	}))
+	require.NoError(t, rt.runMessages([]string{"--channel", "#general", "--hours", "6", "--last", "1", "--sync"}))
 	require.Equal(t, []string{"g1"}, fakeSync.lastSync.GuildIDs)
 	require.Equal(t, []string{"c1"}, fakeSync.lastSync.ChannelIDs)
 }
@@ -4824,9 +4822,7 @@ func TestRunMessagesSyncFallsBackToGuildSyncForUnknownChannel(t *testing.T) {
 		},
 	}
 
-	require.NoError(t, rt.withServices(true, func() error {
-		return rt.runMessages([]string{"--channel", "new-channel", "--days", "1", "--sync"})
-	}))
+	require.NoError(t, rt.runMessages([]string{"--channel", "new-channel", "--days", "1", "--sync"}))
 	require.Equal(t, []string{"g1"}, fakeSync.lastSync.GuildIDs)
 	require.Empty(t, fakeSync.lastSync.ChannelIDs)
 }

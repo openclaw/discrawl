@@ -65,13 +65,16 @@ func isDiscordID(raw string) bool {
 	return true
 }
 
-func hasBoolFlag(args []string, name string) bool {
-	for _, arg := range args {
-		if arg == name || strings.HasPrefix(arg, name+"=") {
-			return true
-		}
+// Choose services only after parsing. A value such as "--dm" can be a literal
+// author or search term, not an instruction to skip refreshing the archive.
+func (r *runtime) withMessageQuery(dm, syncNow bool, fn func() error) error {
+	if r.configuredForCloudReadOnly() {
+		return r.withConfig(fn)
 	}
-	return false
+	if syncNow {
+		return r.withMessagesSyncServices(fn)
+	}
+	return r.withLocalStoreRead(!dm, fn)
 }
 
 func boolFlagEnabled(args []string, names ...string) bool {

@@ -372,6 +372,7 @@ func (r *runtime) explainEmptySearchTerms(opts store.SearchOptions) {
 		termOpts := opts
 		termOpts.Query = term
 		termOpts.Limit = 1
+		termOpts.Last, termOpts.All = 0, false
 		results, err := r.store.SearchMessages(r.ctx, termOpts)
 		if err != nil || len(results) == 0 {
 			continue

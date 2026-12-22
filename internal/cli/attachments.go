@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/openclaw/discrawl/internal/config"
@@ -20,55 +21,64 @@ func (r *runtime) runAttachments(args []string) error {
 	if err != nil {
 		return err
 	}
-	missingOnly, limit := opts.MissingOnly, opts.Limit
-	if missingOnly {
-		opts.MissingOnly = false
-		opts.Limit = 0
-	}
-	rows, err := r.store.ListAttachments(r.ctx, opts)
-	if err != nil {
-		return err
-	}
-	if missingOnly {
-		cacheDir, err := config.ExpandPath(r.cfg.CacheDir)
+	dm := slices.Equal(opts.GuildIDs, []string{store.DirectMessageGuildID})
+	return r.withLocalStoreRead(!dm, func() error {
+		missingOnly, limit := opts.MissingOnly, opts.Limit
+		if missingOnly {
+			opts.MissingOnly = false
+			opts.Limit = 0
+		}
+		rows, err := r.store.ListAttachments(r.ctx, opts)
 		if err != nil {
-			return configErr(err)
+			return err
 		}
-		rows = filterMissingAttachmentMedia(cacheDir, rows)
-		if limit > 0 && len(rows) > limit {
-			rows = rows[:limit]
+		if missingOnly {
+			cacheDir, err := config.ExpandPath(r.cfg.CacheDir)
+			if err != nil {
+				return configErr(err)
+			}
+			rows = filterMissingAttachmentMedia(cacheDir, rows)
+			if limit > 0 && len(rows) > limit {
+				rows = rows[:limit]
+			}
 		}
-	}
-	return r.print(rows)
+		return r.print(rows)
+	})
 }
 
 func (r *runtime) runAttachmentsFetch(args []string) error {
 	fs := flag.NewFlagSet("attachments fetch", flag.ContinueOnError)
 	force := fs.Bool("force", false, "")
-	maxBytes := fs.Int64("max-bytes", r.cfg.Sync.MaxAttachmentBytes, "")
+	maxBytes := fs.Int64("max-bytes", 0, "")
 	opts, err := r.parseAttachmentListFlags(fs, args)
 	if err != nil {
 		return err
 	}
-	if *maxBytes <= 0 {
-		return usageErr(errors.New("--max-bytes must be positive"))
-	}
-	cacheDir, err := config.ExpandPath(r.cfg.CacheDir)
-	if err != nil {
-		return configErr(err)
-	}
-	stats, err := media.Fetch(r.ctx, r.store, media.FetchOptions{
-		CacheDir:     cacheDir,
-		List:         opts,
-		MaxBytes:     *maxBytes,
-		Force:        *force,
-		StatusUpdate: true,
-		Now:          r.now,
+	dm := slices.Equal(opts.GuildIDs, []string{store.DirectMessageGuildID})
+	return r.withLocalStoreLocked(!dm, func() error {
+		if !flagPassed(fs, "max-bytes") {
+			*maxBytes = r.cfg.Sync.MaxAttachmentBytes
+		}
+		if *maxBytes <= 0 {
+			return usageErr(errors.New("--max-bytes must be positive"))
+		}
+		cacheDir, err := config.ExpandPath(r.cfg.CacheDir)
+		if err != nil {
+			return configErr(err)
+		}
+		stats, err := media.Fetch(r.ctx, r.store, media.FetchOptions{
+			CacheDir:     cacheDir,
+			List:         opts,
+			MaxBytes:     *maxBytes,
+			Force:        *force,
+			StatusUpdate: true,
+			Now:          r.now,
+		})
+		if err != nil {
+			return err
+		}
+		return r.print(stats)
 	})
-	if err != nil {
-		return err
-	}
-	return r.print(stats)
 }
 
 func filterMissingAttachmentMedia(cacheDir string, rows []store.AttachmentRow) []store.AttachmentRow {

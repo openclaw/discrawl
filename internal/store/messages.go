@@ -110,14 +110,7 @@ func (s *Store) ListMessages(ctx context.Context, opts MessageListOptions) ([]Me
 		clauses = append(clauses, `(m.author_id = ? or coalesce(mem.username, '') = ? or coalesce(mem.display_name, '') = ? or coalesce(mem.username, '') like ? or coalesce(mem.display_name, '') like ? or json_extract(m.raw_json, '$.author.username') = ?)`)
 		args = append(args, author, author, author, "%"+author+"%", "%"+author+"%", author)
 	}
-	if !opts.Since.IsZero() {
-		clauses = append(clauses, "m.created_at >= ?")
-		args = append(args, opts.Since.UTC().Format(timeLayout))
-	}
-	if !opts.Before.IsZero() {
-		clauses = append(clauses, "m.created_at < ?")
-		args = append(args, opts.Before.UTC().Format(timeLayout))
-	}
+	clauses, args = appendMessageWindow(clauses, args, opts.Since, opts.Before)
 	if !opts.IncludeEmpty {
 		clauses = append(clauses, "trim(coalesce(m.normalized_content, '')) <> ''")
 	}
@@ -280,6 +273,18 @@ func mergeMessageRows(primary, extra []MessageRow) []MessageRow {
 		appendRow(row)
 	}
 	return out
+}
+
+func appendMessageWindow(clauses []string, args []any, since, before time.Time) ([]string, []any) {
+	if !since.IsZero() {
+		clauses = append(clauses, "m.created_at >= ?")
+		args = append(args, since.UTC().Format(timeLayout))
+	}
+	if !before.IsZero() {
+		clauses = append(clauses, "m.created_at < ?")
+		args = append(args, before.UTC().Format(timeLayout))
+	}
+	return clauses, args
 }
 
 func normalizeChannelFilter(raw string) string {

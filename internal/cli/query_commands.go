@@ -16,7 +16,7 @@ import (
 func (r *runtime) runSearch(args []string) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	mode := fs.String("mode", r.cfg.Search.DefaultMode, "")
+	mode := fs.String("mode", "", "")
 	channel := fs.String("channel", "", "")
 	author := fs.String("author", "", "")
 	limit := fs.Int("limit", 20, "")
@@ -24,11 +24,14 @@ func (r *runtime) runSearch(args []string) error {
 	dm := fs.Bool("dm", false, "")
 	guildsFlag := fs.String("guilds", "", "")
 	guildFlag := fs.String("guild", "", "")
-	if err := fs.Parse(permuteSearchFlags(args)); err != nil {
+	if err := fs.Parse(permuteQueryFlags(fs, args)); err != nil {
 		return usageErr(err)
 	}
 	if fs.NArg() != 1 {
 		return usageErr(errors.New("search requires a query"))
+	}
+	if *limit < 0 {
+		return usageErr(errors.New("--limit must be >= 0"))
 	}
 	guildIDs, err := directMessageGuildScope(*dm, *guildFlag, *guildsFlag)
 	if err != nil {
@@ -42,9 +45,18 @@ func (r *runtime) runSearch(args []string) error {
 		Limit:        *limit,
 		IncludeEmpty: *includeEmpty,
 	}
-	normalizedMode := strings.ToLower(strings.TrimSpace(*mode))
+	return r.withMessageQuery(*dm, false, func() error {
+		if !flagPassed(fs, "mode") {
+			*mode = r.cfg.Search.DefaultMode
+		}
+		return r.search(opts, *mode, *dm)
+	})
+}
+
+func (r *runtime) search(opts store.SearchOptions, mode string, dm bool) error {
+	normalizedMode := strings.ToLower(strings.TrimSpace(mode))
 	if r.cfg.RemoteCloudReadOnly() {
-		results, err := r.runRemoteSearch(opts, normalizedMode, *dm)
+		results, err := r.runRemoteSearch(opts, normalizedMode, dm)
 		if err != nil {
 			return err
 		}
@@ -55,7 +67,7 @@ func (r *runtime) runSearch(args []string) error {
 		if isDiscordID(channelQuery) {
 			opts.Channel = channelQuery
 		} else {
-			resolution, err := r.resolveLocalChannel(channelQuery, guildIDs)
+			resolution, err := r.resolveLocalChannel(channelQuery, opts.GuildIDs)
 			if err != nil {
 				return err
 			}
@@ -63,6 +75,7 @@ func (r *runtime) runSearch(args []string) error {
 		}
 	}
 	var results []store.SearchResult
+	var err error
 	switch normalizedMode {
 	case "", "fts":
 		results, err = r.store.SearchMessages(r.ctx, opts)
@@ -71,7 +84,7 @@ func (r *runtime) runSearch(args []string) error {
 	case "hybrid":
 		results, err = r.searchMessagesHybrid(opts)
 	default:
-		return usageErr(fmt.Errorf("unsupported search mode %q", *mode))
+		return usageErr(fmt.Errorf("unsupported search mode %q", mode))
 	}
 	if err != nil {
 		return err
@@ -82,47 +95,32 @@ func (r *runtime) runSearch(args []string) error {
 	return r.print(results)
 }
 
-func permuteSearchFlags(args []string) []string {
-	valueFlags := map[string]struct{}{
-		"--mode":    {},
-		"--channel": {},
-		"--author":  {},
-		"--limit":   {},
-		"--guilds":  {},
-		"--guild":   {},
-	}
-	boolFlags := map[string]struct{}{
-		"--include-empty": {},
-		"--dm":            {},
-	}
+// Allow options on either side of a query, leaving the literal tail for flag.Parse.
+func permuteQueryFlags(fs *flag.FlagSet, args []string) []string {
 	flags := make([]string, 0, len(args))
-	positionals := make([]string, 0, len(args))
+	var positionals []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
+			if len(positionals) == 0 {
+				flags = append(flags, "--")
+			}
 			positionals = append(positionals, args[i+1:]...)
 			break
 		}
-		if name, _, ok := strings.Cut(arg, "="); ok {
-			if _, known := valueFlags[name]; known {
-				flags = append(flags, arg)
-				continue
-			}
-			if _, known := boolFlags[name]; known {
-				flags = append(flags, arg)
-				continue
-			}
-		}
-		if _, known := boolFlags[arg]; known {
-			flags = append(flags, arg)
+		name, _, assigned := strings.Cut(arg, "=")
+		name, prefixed := strings.CutPrefix(name, "-")
+		f := fs.Lookup(strings.TrimPrefix(name, "-"))
+		if !prefixed || f == nil {
+			positionals = append(positionals, arg)
 			continue
 		}
-		if _, known := valueFlags[arg]; known && i+1 < len(args) {
-			flags = append(flags, arg, args[i+1])
+		flags = append(flags, arg)
+		boolean, ok := f.Value.(interface{ IsBoolFlag() bool })
+		if !assigned && (!ok || !boolean.IsBoolFlag()) && i+1 < len(args) {
 			i++
-			continue
+			flags = append(flags, args[i])
 		}
-		positionals = append(positionals, arg)
 	}
 	return append(flags, positionals...)
 }
