@@ -187,6 +187,10 @@ func openReadOnlyWithLexicalTokenizers(
 		closeLexicalTokenizers(tokenizers)
 		return nil, err
 	}
+	return existingStore(ctx, path, base, tokenizers)
+}
+
+func existingStore(ctx context.Context, path string, base *crawlstore.Store, tokenizers map[string]LexicalTokenizer) (*Store, error) {
 	db := base.DB()
 	store := &Store{
 		db:                db,

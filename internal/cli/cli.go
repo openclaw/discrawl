@@ -152,7 +152,7 @@ type discrawlCommandSpec struct {
 }
 
 var discrawlCommandSpecs = []discrawlCommandSpec{
-	{name: "maintenance", description: "Preview or compact the local change feed."},
+	{name: "maintenance", description: "Preview or compact the change feed or prune repeat message checks."},
 	{name: "metadata", description: "Print archive snapshot metadata."},
 	{name: "check-update", description: "Check GitHub Releases for a newer Discrawl build."},
 	{name: "version", description: "Print the Discrawl version."},
