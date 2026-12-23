@@ -10,6 +10,33 @@ import (
 	"github.com/openclaw/discrawl/internal/store"
 )
 
+func TestDirectMessageChannelFields(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []int{1, 3} {
+		raw := map[string]any{"id": "111111111111111111", "name": "Study", "type": kind}
+		_, ok := parseChannel(raw)
+		require.False(t, ok)
+
+		raw["last_message_id"] = "333333333333333333"
+		channel, ok := parseChannel(raw)
+		require.True(t, ok)
+		require.Equal(t, DirectMessageGuildID, channel.GuildID)
+
+		delete(raw, "last_message_id")
+		raw["recipients"] = []any{}
+		_, ok = parseChannel(raw)
+		require.True(t, ok)
+
+		delete(raw, "type")
+		_, ok = parseChannel(raw)
+		require.False(t, ok)
+		raw["recipients"] = []any{map[string]any{"username": "Sam"}}
+		_, ok = parseChannel(raw)
+		require.True(t, ok)
+	}
+}
+
 func TestPrimitiveValueHelpers(t *testing.T) {
 	raw := map[string]any{
 		"string":         "value",

@@ -10,6 +10,8 @@ the new default database file exists. Discrawl does not copy or migrate the
 SQLite file during upgrade. Copy it yourself before creating the new database
 path if you want to move an existing archive to the platform-native location.
 
+On macOS and Linux, Discrawl sets the database file mode to `0600` on writable opens. SQLite stores the contents in plain form. Use an encrypted volume and protect backups separately.
+
 ## What is stored
 
 - guild metadata

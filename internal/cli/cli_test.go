@@ -3961,6 +3961,9 @@ func TestRuntimeInitSyncTailAndDoctor(t *testing.T) {
 	rt.stdout = &out
 	require.NoError(t, rt.runDoctor(nil))
 	require.Contains(t, out.String(), "discord_auth=ok")
+	require.Contains(t, out.String(), "discord_token=env")
+	require.NotContains(t, out.String(), "env-token")
+	require.NotContains(t, rt.stderr.(*bytes.Buffer).String(), "env-token")
 }
 
 func TestSyncModeDefaults(t *testing.T) {

@@ -157,6 +157,23 @@ func mergeRoute(routes map[string]channelRoute, channelID string, route channelR
 	routes[channelID] = route
 }
 
+func directMessageFields(raw map[string]any, kind int, recipients []any) bool {
+	if kind == 1 || kind == 3 {
+		if recipients != nil && len(recipients) == 0 {
+			return true
+		}
+		if last, ok := raw["last_message_id"]; ok && (last == nil || looksSnowflake(stringField(raw, "last_message_id"))) {
+			return true
+		}
+	}
+	for _, item := range recipients {
+		if user, ok := item.(map[string]any); ok && (looksUserObject(user) || looksSnowflake(stringField(user, "id"))) {
+			return true
+		}
+	}
+	return false
+}
+
 func parseChannel(raw map[string]any) (store.ChannelRecord, bool) {
 	id := stringField(raw, "id")
 	if !looksSnowflake(id) {
@@ -173,7 +190,7 @@ func parseChannel(raw map[string]any) (store.ChannelRecord, bool) {
 		parentID = ""
 	}
 	guildID := stringField(raw, "guild_id")
-	isDM := guildID == "" && (typeValue == 1 || typeValue == 3 || hasRecipients)
+	isDM := guildID == "" && directMessageFields(raw, typeValue, recipients)
 	if !hasType && !hasRecipients && name == "" {
 		return store.ChannelRecord{}, false
 	}

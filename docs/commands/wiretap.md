@@ -33,6 +33,7 @@ discrawl wiretap --watch-every 10s --stats --json
 - stores classifiable cache messages in the same `guilds`, `channels`, and `messages` tables used by bot sync
 - reads cached thread lists, guild searches and channel details. Thread creation and starter messages can fill in missing parents. Cached data preserves known parents, bot-synced archive and lock state, and extracted text for unchanged attachments.
 - stores proven DMs under the synthetic guild id `@me`
+- uses recipient or last-message fields to recognize cached DM objects. A name and numeric type alone do not identify a conversation.
 - moves messages and search entries into `@me` when Desktop identifies an inferred guild channel as a DM. Conflicts with explicit guild metadata skip the disputed messages. Copies already shared elsewhere are unaffected.
 - `@me` rows stay local-only: never exported to `publish` / Git snapshot import / embedding snapshots
 - preserves existing local `@me` rows when importing a Git snapshot
