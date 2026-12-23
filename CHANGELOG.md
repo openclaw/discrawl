@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Text output: show control characters in names and messages as codes and keep labels on one line.
 - Use recipient and last-message fields when identifying direct messages in the Desktop cache.
 - Document how to run and install Discrawl with Nix on macOS and Linux. Thanks @Azd325 (#506).
 

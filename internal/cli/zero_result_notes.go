@@ -209,18 +209,18 @@ func (r *runtime) explainEmptyScopeContents(scope zeroResultScope, stats store.M
 		// saying it has none at all contradicts what the same command prints
 		// without the guild filter. Name the filter that emptied it instead.
 		if found && len(scope.guildIDs) > 0 && !slices.Contains(scope.guildIDs, row.GuildID) {
-			_, _ = fmt.Fprintf(r.stderr, "note: %s is in guild %s, which is outside the requested guild scope (%s); drop --guild/--guilds or use --guild %s\n",
+			_, _ = printText(r.stderr, "note: %s is in guild %s, which is outside the requested guild scope (%s); drop --guild/--guilds or use --guild %s\n",
 				channelIdentity(scope.channelID, row), row.GuildID, strings.Join(scope.guildIDs, ","), row.GuildID)
 			return true
 		}
-		_, _ = fmt.Fprintf(r.stderr, "note: %s has no messages in the local mirror\n", channelIdentity(scope.channelID, row))
+		_, _ = printText(r.stderr, "note: %s has no messages in the local mirror\n", channelIdentity(scope.channelID, row))
 		if row.Kind == "forum" {
-			_, _ = fmt.Fprintf(r.stderr, "note: a forum holds its posts as separate thread channels; list them with `discrawl --json channels list` (thread_parent_id=%s) and query one with `discrawl messages --channel THREAD_ID`\n", scope.channelID)
+			_, _ = printText(r.stderr, "note: a forum holds its posts as separate thread channels; list them with `discrawl --json channels list` (thread_parent_id=%s) and query one with `discrawl messages --channel THREAD_ID`\n", scope.channelID)
 		}
 		return true
 	}
 	if stats.Count == 0 {
-		_, _ = fmt.Fprintf(r.stderr, "note: all %d messages %s are empty or attachment-only, which the default filter drops; list them with `%s --channel %s --include-empty`\n", stats.Total, r.zeroResultScopeLabel(scope), listCmd, scope.channelID)
+		_, _ = printText(r.stderr, "note: all %d messages %s are empty or attachment-only, which the default filter drops; list them with `%s --channel %s --include-empty`\n", stats.Total, r.zeroResultScopeLabel(scope), listCmd, scope.channelID)
 		return true
 	}
 	return false
@@ -290,21 +290,21 @@ func (r *runtime) explainEmptyDateWindow(scope zeroResultScope, window zeroResul
 		} else if window.days > 0 {
 			sinceFlag = "--days"
 		}
-		_, _ = fmt.Fprintf(r.stderr, "note: both %s and --before exclude all %d messages %s (oldest: %s; newest: %s); try without both %s and --before\n", sinceFlag, stats.Count, where, formatTime(stats.Oldest), formatTime(stats.Newest), sinceFlag)
+		_, _ = printText(r.stderr, "note: both %s and --before exclude all %d messages %s (oldest: %s; newest: %s); try without both %s and --before\n", sinceFlag, stats.Count, where, formatTime(stats.Oldest), formatTime(stats.Newest), sinceFlag)
 		return
 	}
 	if sinceExcludes {
 		switch {
 		case window.hours > 0:
-			_, _ = fmt.Fprintf(r.stderr, "note: %d messages %s but none within the last %d hours (newest: %s); try without --hours\n", stats.Count, where, window.hours, formatTime(stats.Newest))
+			_, _ = printText(r.stderr, "note: %d messages %s but none within the last %d hours (newest: %s); try without --hours\n", stats.Count, where, window.hours, formatTime(stats.Newest))
 		case window.days > 0:
-			_, _ = fmt.Fprintf(r.stderr, "note: %d messages %s but none within the last %d days (newest: %s); try without --days\n", stats.Count, where, window.days, formatTime(stats.Newest))
+			_, _ = printText(r.stderr, "note: %d messages %s but none within the last %d days (newest: %s); try without --days\n", stats.Count, where, window.days, formatTime(stats.Newest))
 		case strings.TrimSpace(window.sinceRaw) != "":
-			_, _ = fmt.Fprintf(r.stderr, "note: %d messages %s but none since %s (newest: %s); try without --since\n", stats.Count, where, window.sinceRaw, formatTime(stats.Newest))
+			_, _ = printText(r.stderr, "note: %d messages %s but none since %s (newest: %s); try without --since\n", stats.Count, where, window.sinceRaw, formatTime(stats.Newest))
 		}
 	}
 	if beforeExcludes {
-		_, _ = fmt.Fprintf(r.stderr, "note: %d messages %s but none before %s (oldest: %s); try without --before\n", stats.Count, where, window.beforeRaw, formatTime(stats.Oldest))
+		_, _ = printText(r.stderr, "note: %d messages %s but none before %s (oldest: %s); try without --before\n", stats.Count, where, window.beforeRaw, formatTime(stats.Oldest))
 	}
 }
 
@@ -333,7 +333,7 @@ func (r *runtime) explainEmptyEmbeddings(scope zeroResultScope, stats store.Mess
 	// these messages embeddings. Recommending one would send the reader to a
 	// command that cannot resolve what they are looking at.
 	if stats.DirectMessages == stats.Count {
-		_, _ = fmt.Fprintf(r.stderr, "%s; embedding jobs are never created for direct messages, so no `discrawl embed` run changes this. Use --mode fts\n", lead)
+		_, _ = printText(r.stderr, "%s; embedding jobs are never created for direct messages, so no `discrawl embed` run changes this. Use --mode fts\n", lead)
 		return
 	}
 	if stats.Embeddable == 0 {
@@ -349,10 +349,10 @@ func (r *runtime) explainEmptyEmbeddings(scope zeroResultScope, stats store.Mess
 	// whole archive rather than this query's, and which drains at most --limit
 	// messages per run.
 	if pending == 0 {
-		_, _ = fmt.Fprintf(r.stderr, "%s; none of them has a pending embedding job either, so `discrawl embed` drains nothing. `discrawl embed --rebuild` is what enqueues the missing jobs, and it requeues every non-deleted message outside DMs archive-wide, not just this scope, embedding up to --limit (default %d) per run; or use --mode fts\n", lead, store.DefaultEmbedLimit())
+		_, _ = printText(r.stderr, "%s; none of them has a pending embedding job either, so `discrawl embed` drains nothing. `discrawl embed --rebuild` is what enqueues the missing jobs, and it requeues every non-deleted message outside DMs archive-wide, not just this scope, embedding up to --limit (default %d) per run; or use --mode fts\n", lead, store.DefaultEmbedLimit())
 		return
 	}
-	_, _ = fmt.Fprintf(r.stderr, "%s; pending embedding jobs cover %d of them. `discrawl embed` processes the archive-wide queue up to --limit (default %d) per run; repeat until this scope is covered, or use --mode fts\n", lead, pending, store.DefaultEmbedLimit())
+	_, _ = printText(r.stderr, "%s; pending embedding jobs cover %d of them. `discrawl embed` processes the archive-wide queue up to --limit (default %d) per run; repeat until this scope is covered, or use --mode fts\n", lead, pending, store.DefaultEmbedLimit())
 }
 
 // explainEmptySearchTerms writes a stderr note when a multi-term query
@@ -377,7 +377,7 @@ func (r *runtime) explainEmptySearchTerms(opts store.SearchOptions) {
 		if err != nil || len(results) == 0 {
 			continue
 		}
-		_, _ = fmt.Fprintf(r.stderr, "note: no message contains all %d terms together; %q alone matches. Every term is required, so search one distinctive term with the same filters\n", len(terms), store.FTSTermText(term))
+		_, _ = printText(r.stderr, "note: no message contains all %d terms together; %q alone matches. Every term is required, so search one distinctive term with the same filters\n", len(terms), store.FTSTermText(term))
 		return
 	}
 }

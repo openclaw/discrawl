@@ -32,6 +32,13 @@ func (r *runtime) runReport(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *readmePath == "" {
+		for _, rows := range [][]report.RankedCount{activity.TopChannels, activity.TopAuthors} {
+			for i := range rows {
+				rows[i].Name = escapeLine(rows[i].Name)
+			}
+		}
+	}
 	section, err := report.RenderMarkdown(activity)
 	if err != nil {
 		return err
@@ -51,6 +58,6 @@ func (r *runtime) runReport(args []string) error {
 			"latest_message_at": activity.LatestMessageAt,
 		})
 	}
-	_, err = io.WriteString(r.stdout, section)
+	_, err = io.WriteString(r.stdout, escapeText(section))
 	return err
 }

@@ -15,6 +15,8 @@ a positional argument or a flag waiting for a value. For example,
 `discrawl members show --messages --help` prints the same help as
 `discrawl help members show`.
 
+Text output shows control characters in names and messages as codes such as `\u001b`. Names stay on one line, while message bodies keep tabs and line breaks. SQL values keep their layout too. Use `--json` for the original values.
+
 ## Collect messages
 
 - [`init`](init.md) discovers guilds and writes the bot configuration.
