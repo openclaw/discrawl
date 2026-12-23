@@ -1,6 +1,6 @@
 # Install
 
-Discrawl is a single Go binary. Install via Homebrew or build from source.
+Discrawl is a single Go binary. Install it with Homebrew or Nix, or build it from source.
 
 ## Homebrew
 
@@ -10,6 +10,21 @@ discrawl --version
 ```
 
 The tap auto-installs from `openclaw/tap`.
+
+## Nix
+
+The [nix-openclaw-tools flake](https://github.com/openclaw/nix-openclaw-tools) packages Discrawl for Apple Silicon Macs and for Linux on x86-64 and ARM64. Enable `nix-command` and `flakes` to run it directly.
+
+```bash
+nix run github:openclaw/nix-openclaw-tools#discrawl -- --version
+```
+
+To keep `discrawl` on your path, add it to your Nix profile. Older versions of Nix use `nix profile install` in place of `nix profile add`.
+
+```bash
+nix profile add github:openclaw/nix-openclaw-tools#discrawl
+discrawl --version
+```
 
 ## Check for updates
 

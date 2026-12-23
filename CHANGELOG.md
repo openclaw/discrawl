@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Use recipient and last-message fields when identifying direct messages in the Desktop cache.
+- Document how to run and install Discrawl with Nix on macOS and Linux. Thanks @Azd325 (#506).
 
 ## 0.25.2 - 2026-12-22
 
