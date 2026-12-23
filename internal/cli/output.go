@@ -414,7 +414,11 @@ func channelDisplayName(channelID, channelName string, metadataPresent bool) str
 
 func printRows(w io.Writer, cols []string, rows [][]string) error {
 	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, escapeText(strings.Join(cols, "\t")))
+	header := make([]string, len(cols))
+	for i, col := range cols {
+		header[i] = escapeLine(col)
+	}
+	_, _ = fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, row := range rows {
 		_, _ = fmt.Fprintln(tw, escapeText(strings.Join(row, "\t")))
 	}

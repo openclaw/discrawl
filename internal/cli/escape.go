@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // bodyText marks a printText argument whose tabs and line breaks are kept.
@@ -38,11 +39,15 @@ func escapeText(value string) string {
 func escapeControls(value string, multiline bool) string {
 	var out strings.Builder
 	out.Grow(len(value))
-	for _, r := range value {
-		layout := multiline && (r == '\n' || r == '\t')
-		if !layout && (unicode.IsControl(r) || r == '\u2028' || r == '\u2029') {
+	for i, r := range value {
+		switch {
+		case r == utf8.RuneError && !strings.HasPrefix(value[i:], string(r)):
+			fmt.Fprintf(&out, `\x%02x`, value[i])
+		case multiline && (r == '\n' || r == '\t'):
+			out.WriteRune(r)
+		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
 			fmt.Fprintf(&out, `\u%04x`, r)
-		} else {
+		default:
 			out.WriteRune(r)
 		}
 	}

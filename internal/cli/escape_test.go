@@ -41,8 +41,8 @@ func TestTextOutputShowsControlCharactersAsCodes(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	require.NoError(t, printRows(&out, []string{"content"}, [][]string{{"one\ntwo\a"}}))
-	require.Equal(t, "content\none\ntwo\\u0007\n", out.String())
+	require.NoError(t, printRows(&out, []string{"con\ntent"}, [][]string{{"one\ntwo\a"}}))
+	require.Equal(t, "con\\u000atent\none\ntwo\\u0007\n", out.String())
 
 	out.Reset()
 	require.NoError(t, (&runtime{stdout: &out, json: true}).print(messages))
