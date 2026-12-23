@@ -339,8 +339,7 @@ func TestBodyReadErrorAndNoReadAhead(t *testing.T) {
 	_, err := providerFixture(t, o).Embed(t.Context(), []string{"input"})
 	require.ErrorIs(t, err, readErr)
 	require.Contains(t, readPacket(t, udp), "outcome:transport_error")
-	// A valid first JSON value followed by megabytes must retain Crawlkit's
-	// original decoder read-ahead only, never drain the response for telemetry.
+	// The provider decides how much trailing whitespace to read. Telemetry must match it.
 	content := `{"data":[{"index":0,"embedding":[1,2]}],"usage":{"prompt_tokens":7}}` + strings.Repeat(" ", 1<<20)
 	var reads []int
 	for _, enabled := range []bool{false, true} {
@@ -362,8 +361,20 @@ func TestBodyReadErrorAndNoReadAhead(t *testing.T) {
 		reads = append(reads, body.read)
 	}
 	require.Equal(t, reads[0], reads[1])
-	require.Less(t, reads[1], len(content))
 	require.Contains(t, readPacket(t, udp), "claw.inference.input_tokens:7|c")
+}
+
+func TestBodyCloseDoesNotDrain(t *testing.T) {
+	source := &trackedBody{reader: strings.NewReader(strings.Repeat("x", 1024))}
+	wrapped := &body{ReadCloser: source, attempt: &attempt{status: http.StatusOK}}
+	buf := make([]byte, 17)
+	n, err := wrapped.Read(buf)
+	require.NoError(t, err)
+	require.Equal(t, len(buf), n)
+	require.Equal(t, n, source.read)
+	require.NoError(t, wrapped.Close())
+	require.True(t, source.closed)
+	require.Equal(t, n, source.read)
 }
 
 type errorReader struct{ err error }
