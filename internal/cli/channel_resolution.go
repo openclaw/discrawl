@@ -52,7 +52,7 @@ func (e *channelResolutionError) Error() string {
 	case "ambiguous":
 		candidates := make([]string, 0, len(e.resolution.Candidates))
 		for _, candidate := range e.resolution.Candidates {
-			candidates = append(candidates, fmt.Sprintf("guild=%s channel=%s name=#%s", candidate.GuildID, candidate.ChannelID, candidate.Name))
+			candidates = append(candidates, fmt.Sprintf("guild=%s channel=%s name=#%s", candidate.GuildID, candidate.ChannelID, escapeLine(candidate.Name)))
 		}
 		return fmt.Sprintf("channel %q is ambiguous; retry with a channel id; candidates: %s", e.resolution.Query, strings.Join(candidates, ", "))
 	default:
