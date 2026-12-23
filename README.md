@@ -16,11 +16,17 @@
 
 ## Install
 
-Homebrew is the smallest path on macOS and Linux:
+Install with Homebrew on macOS or Linux.
 
 ```bash
 brew install openclaw/tap/discrawl
 discrawl --version
+```
+
+With Nix flakes enabled, try Discrawl without adding it to your profile.
+
+```bash
+nix run github:openclaw/nix-openclaw-tools#discrawl -- --version
 ```
 
 Windows binaries and signed archives for all supported platforms are available from [GitHub Releases](https://github.com/openclaw/discrawl/releases/latest).
