@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use recipient and last-message fields when identifying direct messages in the Desktop cache.
+
 ## 0.25.2 - 2026-12-22
 
 **Highlights:** Empty `--include-channels` or `--exclude-channels` values could publish channels excluded by your configuration. An empty `--ref` on `update --force` could delete local-only messages. Both operations now stop before opening the archive.
