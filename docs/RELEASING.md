@@ -4,7 +4,7 @@ summary: "Official Discrawl releases through the shared GitHub Actions pipeline"
 
 # Releasing `discrawl`
 
-`.github/workflows/release-unified.yml` is the only official release path. It calls `openclaw/release-workflows@v1` from protected `main`, creates and freezes the annotated version tag, builds the exact GoReleaser matrix, signs and notarizes both thin macOS binaries as `org.openclaw.discrawl`, verifies the complete asset inventory independently on arm64 and Intel macOS, publishes `checksums.txt`, and waits for the `openclaw/homebrew-tap` handoff to succeed.
+`.github/workflows/release-unified.yml` is the only official release path. It calls a reviewed commit of `openclaw/release-workflows` from protected `main`, creates and freezes the annotated version tag, builds the exact GoReleaser matrix, signs and notarizes both thin macOS binaries as `org.openclaw.discrawl`, verifies the complete asset inventory independently on arm64 and Intel macOS, publishes `checksums.txt`, and waits for the `openclaw/homebrew-tap` handoff to succeed.
 
 The public compatibility contract remains:
 
