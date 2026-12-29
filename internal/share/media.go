@@ -182,9 +182,10 @@ func pathContains(parent, child string) bool {
 }
 
 func importMedia(ctx context.Context, opts Options, manifest *MediaManifest) (int, error) {
-	if manifest == nil || strings.TrimSpace(opts.CacheDir) == "" {
+	if manifest == nil || len(manifest.Files) == 0 || strings.TrimSpace(opts.CacheDir) == "" {
 		return 0, nil
 	}
+	var verifier mediaVerifier
 	copied := 0
 	for _, file := range manifest.Files {
 		if err := ctx.Err(); err != nil {
@@ -208,7 +209,7 @@ func importMedia(ctx context.Context, opts Options, manifest *MediaManifest) (in
 		if !info.Mode().IsRegular() {
 			return copied, fmt.Errorf("media %s is not a regular file", file.Path)
 		}
-		hash, err := fileSHA256(source)
+		hash, err := verifier.fileSHA256(source)
 		if err != nil {
 			return copied, fmt.Errorf("hash media %s: %w", file.Path, err)
 		}
@@ -221,12 +222,12 @@ func importMedia(ctx context.Context, opts Options, manifest *MediaManifest) (in
 		}
 		targetHash := hash
 		if compressed {
-			targetHash, err = gzipFileSHA256(source)
+			targetHash, err = verifier.gzipFileSHA256(source)
 			if err != nil {
 				return copied, fmt.Errorf("hash compressed media %s: %w", file.Path, err)
 			}
 		}
-		if sameFileHash(target, targetHash) {
+		if verifier.sameFileHash(target, targetHash) {
 			continue
 		}
 		if compressed {
@@ -310,7 +311,7 @@ func restoreGzipFile(target, source string) error {
 	}
 	defer func() { _ = gz.Close() }()
 	return writeAtomicFile(target, func(tmp *os.File) error {
-		return copyWithLimit(tmp, gz, maxSharedMediaDecompressedBytes)
+		return copyWithLimit(tmp, gz, maxSharedMediaDecompressedBytes, nil)
 	})
 }
 
@@ -320,8 +321,13 @@ func copyMediaBytes(dst io.Writer, src *os.File, buf []byte) error {
 	return err
 }
 
-func fileSHA256(path string) (string, error) {
-	return fileSHA256WithBuffer(path, nil)
+type mediaVerifier struct {
+	buf [32 * 1024]byte
+	gz  gzip.Reader
+}
+
+func (v *mediaVerifier) fileSHA256(path string) (string, error) {
+	return fileSHA256WithBuffer(path, v.buf[:])
 }
 
 func fileSHA256WithBuffer(path string, buf []byte) (string, error) {
@@ -337,19 +343,18 @@ func fileSHA256WithBuffer(path string, buf []byte) (string, error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-func gzipFileSHA256(path string) (string, error) {
+func (v *mediaVerifier) gzipFileSHA256(path string) (string, error) {
 	file, err := os.Open(path) // #nosec G304 -- callers pass confined repo/cache paths.
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
-	gz, err := gzip.NewReader(file)
-	if err != nil {
+	if err := v.gz.Reset(file); err != nil {
 		return "", err
 	}
-	defer func() { _ = gz.Close() }()
+	defer func() { _ = v.gz.Close() }()
 	hasher := sha256.New()
-	if err := copyWithLimit(hasher, gz, maxSharedMediaDecompressedBytes); err != nil {
+	if err := copyWithLimit(hasher, &v.gz, maxSharedMediaDecompressedBytes, v.buf[:]); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil

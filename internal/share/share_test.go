@@ -203,6 +203,64 @@ func TestExportMediaWritesIndependentGzipFiles(t *testing.T) {
 	}
 }
 
+func TestImportMediaVerifiesEachCompressedFile(t *testing.T) {
+	bodies := [][]byte{bytes.Repeat([]byte("first"), 14000), {}, []byte("last")}
+	s, opts := mediaExportFixture(t, bodies)
+	ctx := t.Context()
+	manifest, err := exportMedia(ctx, s.DB(), opts, nil)
+	require.NoError(t, err)
+	require.Len(t, manifest.Files, len(bodies))
+
+	opts.CacheDir = t.TempDir()
+	copied, err := importMedia(ctx, opts, manifest)
+	require.NoError(t, err)
+	require.Equal(t, len(bodies), copied)
+	for i, body := range bodies {
+		target, err := media.LocalPath(opts.CacheDir, "attachments/"+strconv.Itoa(i)+".bin")
+		require.NoError(t, err)
+		require.Equal(t, body, mustReadFile(t, target))
+	}
+	copied, err = importMedia(ctx, opts, manifest)
+	require.NoError(t, err)
+	require.Zero(t, copied)
+
+	last := &manifest.Files[len(manifest.Files)-1]
+	path := filepath.Join(opts.RepoPath, last.Path)
+	bad := mustReadFile(t, path)
+	bad[len(bad)-8] ^= 1
+	require.NoError(t, os.WriteFile(path, bad, 0o600))
+	last.SHA256 = ""
+	copied, err = importMedia(ctx, opts, manifest)
+	require.ErrorIs(t, err, gzip.ErrChecksum)
+	require.Zero(t, copied)
+}
+
+func BenchmarkMergeCachedMedia(b *testing.B) {
+	for _, count := range []int{50, 100} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			bodies := make([][]byte, count)
+			for i := range bodies {
+				bodies[i] = bytes.Repeat([]byte{byte(i)}, 4096)
+			}
+			s, opts := mediaExportFixture(b, bodies)
+			ctx := b.Context()
+			manifest, err := Export(ctx, s, opts)
+			require.NoError(b, err)
+			require.NotNil(b, manifest.Media)
+			require.Len(b, manifest.Media.Files, count)
+			require.NoError(b, MarkMerged(ctx, s, manifest))
+
+			b.ReportAllocs()
+			for b.Loop() {
+				got, changed, err := MergeIfChanged(ctx, s, opts)
+				if err != nil || changed || got.Media == nil || len(got.Media.Files) != count {
+					b.Fatalf("unexpected merge: changed=%t err=%v", changed, err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkExportMedia(b *testing.B) {
 	bodies := make([][]byte, 100)
 	for i := range bodies {
@@ -464,7 +522,7 @@ func TestImportMediaSupportsCompressedManifestFiles(t *testing.T) {
 	require.NoError(t, err)
 	var compressor mediaCompressor
 	require.NoError(t, compressor.copyFile(source, sourceRaw))
-	compressedHash, err := fileSHA256(source)
+	compressedHash, err := fileSHA256WithBuffer(source, nil)
 	require.NoError(t, err)
 
 	copied, err := importMedia(ctx, Options{RepoPath: repo, CacheDir: cacheDir}, &MediaManifest{
@@ -628,25 +686,26 @@ func TestMediaCopyHashHelpers(t *testing.T) {
 	got, err := os.ReadFile(target)
 	require.NoError(t, err)
 	require.Equal(t, body, got)
-	hash, err := fileSHA256(source)
+	var verifier mediaVerifier
+	hash, err := verifier.fileSHA256(source)
 	require.NoError(t, err)
-	require.True(t, sameFileHash(target, hash))
-	require.False(t, sameFileHash(filepath.Join(dir, "missing.bin"), hash))
+	require.True(t, verifier.sameFileHash(target, hash))
+	require.False(t, verifier.sameFileHash(filepath.Join(dir, "missing.bin"), hash))
 	require.Error(t, copyFile(filepath.Join(dir, "other.bin"), filepath.Join(dir, "missing.bin")))
 
 	gzipTarget := filepath.Join(dir, "nested", "target.bin.gz")
 	var compressor mediaCompressor
 	require.NoError(t, compressor.copyFile(gzipTarget, source))
 	require.NotEqual(t, body, mustReadFile(t, gzipTarget))
-	gzipHash, err := gzipFileSHA256(gzipTarget)
+	gzipHash, err := verifier.gzipFileSHA256(gzipTarget)
 	require.NoError(t, err)
 	require.Equal(t, hash, gzipHash)
 	restored := filepath.Join(dir, "restored.bin")
 	require.NoError(t, restoreGzipFile(restored, gzipTarget))
 	require.Equal(t, body, mustReadFile(t, restored))
-	_, err = gzipFileSHA256(source)
+	_, err = verifier.gzipFileSHA256(source)
 	require.Error(t, err)
-	_, err = gzipFileSHA256(filepath.Join(dir, "missing.gz"))
+	_, err = verifier.gzipFileSHA256(filepath.Join(dir, "missing.gz"))
 	require.Error(t, err)
 	require.Error(t, compressor.copyFile(filepath.Join(dir, "missing.gz"), filepath.Join(dir, "missing-source.bin")))
 	require.Error(t, restoreGzipFile(filepath.Join(dir, "bad.bin"), source))
@@ -655,7 +714,7 @@ func TestMediaCopyHashHelpers(t *testing.T) {
 	oldLimit := maxSharedMediaDecompressedBytes
 	maxSharedMediaDecompressedBytes = 4
 	t.Cleanup(func() { maxSharedMediaDecompressedBytes = oldLimit })
-	_, err = gzipFileSHA256(gzipTarget)
+	_, err = verifier.gzipFileSHA256(gzipTarget)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "decompressed size")
 	err = restoreGzipFile(filepath.Join(dir, "too-large.bin"), gzipTarget)

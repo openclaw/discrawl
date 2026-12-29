@@ -95,11 +95,11 @@ func writeAtomicFile(target string, write func(*os.File) error) error {
 	return nil
 }
 
-func copyWithLimit(dst io.Writer, src io.Reader, limit int64) error {
+func copyWithLimit(dst io.Writer, src io.Reader, limit int64, buf []byte) error {
 	if limit <= 0 {
 		return errors.New("media decompression limit must be positive")
 	}
-	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	n, err := io.CopyBuffer(dst, io.LimitReader(src, limit+1), buf)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (r *limitedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func sameFileHash(path, hash string) bool {
-	current, err := fileSHA256(path)
+func (v *mediaVerifier) sameFileHash(path, hash string) bool {
+	current, err := v.fileSHA256(path)
 	return err == nil && current == hash
 }
