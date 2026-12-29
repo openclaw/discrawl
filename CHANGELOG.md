@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.25.3 - 2026-12-29
+
+**Snapshot merges use less memory when checking cached attachments.** Discrawl also checks recipient and last-message fields when identifying cached conversations and keeps terminal labels on one line.
+
 - Reduce memory use when verifying cached attachments during a snapshot merge.
 
 - Text output: show control characters in names and messages as codes and keep labels on one line.
